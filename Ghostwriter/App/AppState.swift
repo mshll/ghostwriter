@@ -104,6 +104,7 @@ final class AppState {
     var macOSPredictionsEnabled = false
     var secureInputActive = false
     var wordsToday = 0
+    var statisticsRevision = 0
     var availableUpdate: String?
     var practiceFieldVisible = false
     var practiceAcceptances: Set<AcceptanceEvent.Kind> = []

@@ -11,6 +11,7 @@ struct StatisticsPane: View {
     private static let appLimit = 10
 
     @Environment(AppServices.self) private var services
+    @Environment(AppState.self) private var appState
     @State private var daily: [DailyStat] = []
     @State private var apps: [AppStat] = []
     @State private var kinds: [KindStat] = []
@@ -59,7 +60,7 @@ struct StatisticsPane: View {
                 }
             }
         }
-        .task { load() }
+        .task(id: appState.statisticsRevision) { load() }
     }
 
     private func load() {
@@ -68,6 +69,7 @@ struct StatisticsPane: View {
             daily = try memory.dailyStats(days: Self.days)
             apps = try memory.appStats(days: Self.days)
             kinds = try memory.kindStats(days: Self.days)
+            errorMessage = nil
         } catch {
             Self.log.error("Loading statistics failed: \(error.localizedDescription, privacy: .public)")
             errorMessage = "Statistics couldn\u{2019}t be loaded: \(error.localizedDescription)"

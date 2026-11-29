@@ -1144,16 +1144,17 @@ final class CompletionCoordinator {
             appState.practiceAcceptances.insert(kind)
             return
         }
-        let words = text.split(whereSeparator: { $0.isWhitespace }).count
-        appState.wordsToday += words
         guard let memory = services.memory else { return }
+        let words = text.split(whereSeparator: { $0.isWhitespace }).count
         let event = AcceptanceEvent(kind: kind, bundleID: bundleID, words: words, characters: text.count)
-        Task.detached {
+        Task.detached { [appState, services] in
             do {
                 try memory.recordAcceptance(event)
             } catch {
                 Self.log.error("Recording an acceptance failed: \(error.localizedDescription, privacy: .public)")
+                return
             }
+            await services.statisticsDidChange(in: appState)
         }
     }
 
