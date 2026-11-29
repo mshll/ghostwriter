@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
     private var coordinator: CompletionCoordinator?
     private var workspaceObserver: (any NSObjectProtocol)?
+    private var dayObservers: [any NSObjectProtocol] = []
     private var shortcutTask: Task<Void, Never>?
     private var appShortcutTask: Task<Void, Never>?
 
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         appState.refreshPermissions()
         services.refreshWordsToday(into: appState)
+        trackDayChanges()
         trackFrontmostApp()
         let statusItem = StatusItemController(preferences: preferences, appState: appState, services: services, windows: windows)
         self.statusItem = statusItem
@@ -89,6 +91,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await _ in KeyboardShortcuts.events(.keyDown, for: .toggleCompletionsInApp) {
                 guard let bundleID = appState.frontmostApp?.bundleID else { continue }
                 switcher.toggle(in: bundleID)
+            }
+        }
+    }
+
+    private func trackDayChanges() {
+        let names: [Notification.Name] = [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]
+        dayObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [services, appState] _ in
+                MainActor.assumeIsolated { services.statisticsDidChange(in: appState) }
             }
         }
     }

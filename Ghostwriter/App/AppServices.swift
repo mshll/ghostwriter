@@ -38,6 +38,11 @@ final class AppServices {
         }
     }
 
+    func statisticsDidChange(in appState: AppState) {
+        refreshWordsToday(into: appState)
+        appState.statisticsRevision += 1
+    }
+
     func refreshWordsToday(into appState: AppState) {
         guard let memory else { return }
         do {
