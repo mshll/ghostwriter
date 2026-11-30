@@ -20,21 +20,19 @@ public enum SpellingVariants {
     }
 
     /// For each word with variants, the variant the model finds most likely in its place.
-    public static func proposedEdits(in text: String, score: EditVerifier.Score) async throws -> [TextEdit] {
+    public static func proposedEdits(
+        in text: String, textAfterLimit: Int = EditVerifier.defaultTextAfter, score: EditVerifier.Score
+    ) async throws -> [ScoredEdit] {
         let characters = Array(text)
-        var edits: [TextEdit] = []
+        var edits: [ScoredEdit] = []
         for (start, end) in words(in: characters) {
-            let word = String(characters[start..<end])
-            let candidates = variants(of: word)
+            let candidates = variants(of: String(characters[start..<end]))
             guard !candidates.isEmpty else { continue }
-            let before = String(characters[..<start])
-            let after = EditVerifier.textAfter(characters, from: end, upTo: characters.count)
-            var best: (word: String, logprob: Double)?
-            for candidate in candidates {
-                let logprob = try await score(before, candidate + after)
-                if logprob > best?.logprob ?? -.infinity { best = (candidate, logprob) }
+            if let best = try await EditVerifier.best(
+                of: candidates, replacing: start..<end, in: characters, textAfterLimit: textAfterLimit, score: score
+            ) {
+                edits.append(best)
             }
-            if let best { edits.append(TextEdit(range: start..<end, original: word, replacement: best.word)) }
         }
         return edits
     }

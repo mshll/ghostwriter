@@ -21,6 +21,11 @@ import Testing
         #expect(edits == [TextEdit(range: 6..<11, original: "a ver", replacement: "haber")])
     }
 
+    @Test func changedWordsOnTwoLinesStayTwoEdits() {
+        let edits = TextEdit.edits(from: "see teh\nteh end", to: "see the\nthe end")
+        #expect(edits.map(\.original) == ["teh", "teh"])
+    }
+
     @Test func editsKeepPositionsInTheOriginal() {
         let edits = TextEdit.edits(from: "teh cat sat on teh mat", to: "the cat sat on the mat")
         #expect(edits.map(\.range) == [0..<3, 15..<18])
@@ -285,6 +290,15 @@ private actor Seen {
         #expect(undo?.text == "the cat sat on the mat")
     }
 
+    @Test func undoPutsTheCaretBackWhereItWas() {
+        let inside = Correction(
+            scope: CorrectionScope(text: "teh cat sat", caret: 1, isSelection: false),
+            edits: TextEdit.edits(from: "teh cat sat", to: "the cat sat")
+        )
+        let undo = inside.undo(textBefore: "the", textAfter: " cat sat", selectedText: "")
+        #expect(undo.map { EditPlayback.place($0.steps, in: $0.text, caret: $0.caret) }?.last == .moveCaret(by: -2, toUTF16: 1))
+    }
+
     @Test func doesNotUndoOnceTheTextChanged() {
         #expect(correction.undo(textBefore: "the cat sat on!", textAfter: " the mat", selectedText: "") == nil)
         #expect(correction.undo(textBefore: "the cat sat on", textAfter: " the mat", selectedText: "cat") == nil)
@@ -314,7 +328,8 @@ private actor Seen {
         let edits = try await SpellingVariants.proposedEdits(in: "ذهبت الى المدرسه") { _, continuation in
             continuation.hasPrefix("المدرسة") ? -1 : -5
         }
-        #expect(edits.map(\.replacement) == ["ألى", "المدرسة"])
+        #expect(edits.map(\.edit.replacement) == ["ألى", "المدرسة"])
+        #expect(edits.map(\.margin) == [0, 4])
     }
 }
 

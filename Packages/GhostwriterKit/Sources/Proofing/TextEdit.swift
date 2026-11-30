@@ -44,7 +44,7 @@ public struct TextEdit: Sendable, Hashable {
                 } else if j < new.count, inserted.contains(j) {
                     newText += new[j]
                     j += 1
-                } else if i + 1 < old.count, j + 1 < new.count, old[i] == new[j], old[i].first?.isWhitespace == true,
+                } else if i + 1 < old.count, j + 1 < new.count, old[i] == new[j], old[i].allSatisfy({ $0 == " " || $0 == "\t" }),
                           removed.contains(i + 1) || inserted.contains(j + 1) {
                     oldText += old[i]
                     newText += new[j]

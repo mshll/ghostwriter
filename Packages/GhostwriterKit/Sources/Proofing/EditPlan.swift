@@ -11,8 +11,8 @@ public enum EditStep: Sendable, Hashable {
 
 public enum EditPlan {
     /// Edits run from the last to the first, so the offsets of the ones still to come do not move. The caret
-    /// ends where it was in the text, after any edit that contained it.
-    public static func steps(for edits: [TextEdit], caret: Int) -> [EditStep] {
+    /// ends where it was in the text, after any edit that contained it, or at `endingAt` in the edited text.
+    public static func steps(for edits: [TextEdit], caret: Int, endingAt: Int? = nil) -> [EditStep] {
         var steps: [EditStep] = []
         var position = caret
         for edit in edits.reversed() {
@@ -25,7 +25,7 @@ public enum EditPlan {
             }
             position = edit.range.lowerBound + edit.replacement.count
         }
-        append(.moveCaret(finalCaret(for: edits, caret: caret) - position), to: &steps)
+        append(.moveCaret((endingAt ?? finalCaret(for: edits, caret: caret)) - position), to: &steps)
         return steps
     }
 

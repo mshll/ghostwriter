@@ -65,21 +65,17 @@ public enum SpellCheck {
 
     /// Every misspelled word, replaced by the guess the model finds most likely in its place.
     public static func proposedEdits(
-        in text: String, language: String?, score: EditVerifier.Score
-    ) async throws -> [TextEdit] {
+        in text: String, language: String?, textAfterLimit: Int = EditVerifier.defaultTextAfter, score: EditVerifier.Score
+    ) async throws -> [ScoredEdit] {
         let characters = Array(text)
-        var edits: [TextEdit] = []
+        var edits: [ScoredEdit] = []
         for misspelling in misspellings(in: text, language: language) {
             let end = characters.count - misspelling.distanceFromEnd
-            let start = end - misspelling.word.count
-            let before = String(characters[..<start])
-            let after = EditVerifier.textAfter(characters, from: end, upTo: characters.count)
-            var best: (word: String, logprob: Double)?
-            for guess in misspelling.guesses.prefix(TypoJudge.scoredGuesses) {
-                let logprob = try await score(before, guess + after)
-                if logprob > best?.logprob ?? -.infinity { best = (guess, logprob) }
+            let range = (end - misspelling.word.count)..<end
+            let guesses = Array(misspelling.guesses.prefix(TypoJudge.scoredGuesses))
+            if let best = try await EditVerifier.best(of: guesses, replacing: range, in: characters, textAfterLimit: textAfterLimit, score: score) {
+                edits.append(best)
             }
-            if let best { edits.append(TextEdit(range: start..<end, original: misspelling.word, replacement: best.word)) }
         }
         return edits
     }

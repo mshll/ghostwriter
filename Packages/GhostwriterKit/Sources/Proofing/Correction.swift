@@ -20,6 +20,6 @@ public struct Correction: Sendable, Hashable {
         let head = String(characters[..<caretAfter])
         let tail = String(characters[caretAfter...])
         guard selectedText.isEmpty, textBefore.hasSuffix(head), textAfter.hasPrefix(tail) else { return nil }
-        return (EditPlan.steps(for: TextEdit.inverted(edits), caret: caretAfter), corrected, caretAfter)
+        return (EditPlan.steps(for: TextEdit.inverted(edits), caret: caretAfter, endingAt: scope.caret), corrected, caretAfter)
     }
 }

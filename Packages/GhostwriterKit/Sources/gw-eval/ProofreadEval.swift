@@ -136,9 +136,9 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
                 let corrected = Proofread(original: text, modelOutput: output).corrected
                 verified.append(try await verify(TextEdit.edits(from: text, to: corrected), row: row, proposer: "apple", contextMargin: options.verifyContext, score: score))
             }
-            let spelled = try await SpellCheck.proposedEdits(in: text, language: row.lang, score: score)
+            let spelled = try await SpellCheck.proposedEdits(in: text, language: row.lang, score: score).map(\.edit)
             verified.append(try await verify(spelled, row: row, proposer: "spell", contextMargin: options.verifyContext, score: score))
-            let variants = try await SpellingVariants.proposedEdits(in: text, score: score)
+            let variants = try await SpellingVariants.proposedEdits(in: text, score: score).map(\.edit)
             verified.append(try await verify(variants, row: row, proposer: "variants", contextMargin: options.verifyContext, score: score))
             if (index + 1) % 50 == 0 { print("verified \(index + 1)/\(rows.count) rows") }
         }

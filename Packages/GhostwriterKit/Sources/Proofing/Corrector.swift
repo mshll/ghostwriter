@@ -14,10 +14,12 @@ public struct Corrector {
 
     public var proposedMargin: Double
     public var spellingMargin: Double
+    public var textAfterLimit: Int
 
-    public init(proposedMargin: Double, spellingMargin: Double) {
+    public init(proposedMargin: Double, spellingMargin: Double, textAfterLimit: Int = EditVerifier.defaultTextAfter) {
         self.proposedMargin = proposedMargin
         self.spellingMargin = spellingMargin
+        self.textAfterLimit = textAfterLimit
     }
 
     /// Without `score`, the writing model's edits stand unchecked unless they rewrite much of the text, and the
@@ -35,15 +37,16 @@ public struct Corrector {
             let (edits, error) = try await proposal
             return Outcome(edits: allowed(edits), proposerError: error)
         }
-        var misspelled: [TextEdit] = []
-        for edit in try await SpellCheck.proposedEdits(in: text, language: language, score: score) where !(await isKnownWord(edit.original)) {
-            misspelled.append(edit)
+        var spelled: [TextEdit] = []
+        for scored in try await SpellCheck.proposedEdits(in: text, language: language, textAfterLimit: textAfterLimit, score: score)
+        where scored.margin >= spellingMargin {
+            if await !isKnownWord(scored.edit.original) { spelled.append(scored.edit) }
         }
-        let variants = try await SpellingVariants.proposedEdits(in: text, score: score)
-        let fromSpelling = try await EditVerifier(margin: spellingMargin)
-            .verify(allowed(Self.merge(misspelled, variants)), in: text, score: score).accepted
+        let variants = try await SpellingVariants.proposedEdits(in: text, textAfterLimit: textAfterLimit, score: score)
+            .filter { $0.margin >= spellingMargin }.map(\.edit)
+        let fromSpelling = allowed(Self.merge(spelled, variants))
         let (proposed, proposerError) = try await proposal
-        let fromModel = try await EditVerifier(margin: proposedMargin).verify(allowed(proposed), in: text, score: score).accepted
+        let fromModel = try await EditVerifier(margin: proposedMargin, textAfterLimit: textAfterLimit).verify(allowed(proposed), in: text, score: score).accepted
         return Outcome(edits: Self.merge(fromModel, fromSpelling), proposerError: proposerError)
     }
 
