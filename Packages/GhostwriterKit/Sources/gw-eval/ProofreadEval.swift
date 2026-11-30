@@ -2,6 +2,7 @@ import Actions
 import Foundation
 import Inference
 import Proofing
+import Synchronization
 
 struct ProofreadRow: Decodable {
     var id: String
@@ -122,6 +123,16 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     add("apple model") { row in proposals[row.id]?.output.map { Proofread(original: row.text ?? "", modelOutput: $0).corrected } }
 
     var verified: [VerifiedRow] = []
+    if options.latencyOnly {
+        let harness = try await Harness.load(options)
+        let engine = harness.engine
+        try await measureCorrectorLatency(rows, textAfter: options.textAfter) { before, continuation in
+            let scored = try await engine.score(prompt: before, continuation: continuation)
+            guard scored.characters > 0 else { throw UnscoredContinuation() }
+            return scored.logprob
+        }
+        return
+    }
     if FileManager.default.fileExists(atPath: options.model.path) {
         let harness = try await Harness.load(options)
         let engine = harness.engine
@@ -134,12 +145,12 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             guard let text = row.text else { continue }
             if let output = proposals[row.id]?.output {
                 let corrected = Proofread(original: text, modelOutput: output).corrected
-                verified.append(try await verify(TextEdit.edits(from: text, to: corrected), row: row, proposer: "apple", contextMargin: options.verifyContext, score: score))
+                verified.append(try await verify(TextEdit.edits(from: text, to: corrected), row: row, proposer: "apple", contextMargin: options.verifyContext, textAfter: options.textAfter, score: score))
             }
-            let spelled = try await SpellCheck.proposedEdits(in: text, language: row.lang, score: score).map(\.edit)
-            verified.append(try await verify(spelled, row: row, proposer: "spell", contextMargin: options.verifyContext, score: score))
-            let variants = try await SpellingVariants.proposedEdits(in: text, score: score).map(\.edit)
-            verified.append(try await verify(variants, row: row, proposer: "variants", contextMargin: options.verifyContext, score: score))
+            let spelled = try await SpellCheck.proposedEdits(in: text, language: row.lang, textAfterLimit: options.textAfter, score: score)
+            verified.append(VerifiedRow(id: row.id, proposer: "spell", edits: spelled.map(\.edit.description), margins: spelled.map(\.margin), milliseconds: 0))
+            let variants = try await SpellingVariants.proposedEdits(in: text, textAfterLimit: options.textAfter, score: score)
+            verified.append(VerifiedRow(id: row.id, proposer: "variants", edits: variants.map(\.edit.description), margins: variants.map(\.margin), milliseconds: 0))
             if (index + 1) % 50 == 0 { print("verified \(index + 1)/\(rows.count) rows") }
         }
         let byRow = Dictionary(grouping: verified, by: \.id)
@@ -154,7 +165,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             }
             return TextEdit.apply(accepted.sorted { $0.range.lowerBound < $1.range.lowerBound }, to: text)
         }
-        add("spell, model picks") { corrected($0, proposers: ["spell"], margin: -.infinity) }
+        add("spell, scored with the word as written, 3") { corrected($0, proposers: ["spell"], margin: 3) }
         for margin in verifierMargins {
             add("apple, verified \(format(margin, 0))") { row in
                 proposals[row.id]?.output == nil ? nil : corrected(row, proposers: ["apple"], margin: margin)
@@ -166,7 +177,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
         for margin in verifierMargins {
             add("variants, verified \(format(margin, 0))") { corrected($0, proposers: ["variants"], margin: margin) }
         }
-        try await measureCorrector(rows, proposals: proposals, score: score, add: add)
+        try await measureCorrector(rows, proposals: proposals, textAfter: options.textAfter, score: score, add: add)
         let rewrites = Set(rows.filter { row in
             guard let text = row.text, let output = proposals[row.id]?.output else { return false }
             return Proofread(original: text, modelOutput: output).rewritesTooMuch
@@ -211,15 +222,14 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     }
 }
 
-/// The app's path: `Corrector` with the margins the app uses, Apple's outputs from the cache. Then the time of
-/// whole runs, with Apple's model live, on scopes near the app's 3,000-character limit.
+/// The app's path: `Corrector` with the margins the app uses, Apple's outputs from the cache.
 @MainActor
 private func measureCorrector(
-    _ rows: [ProofreadRow], proposals: [String: ProposedRow], score: @escaping EditVerifier.Score,
+    _ rows: [ProofreadRow], proposals: [String: ProposedRow], textAfter: Int, score: @escaping EditVerifier.Score,
     add: (String, (ProofreadRow) -> String?) -> Void
 ) async throws {
     struct CachedFailure: Error {}
-    let corrector = Corrector(proposedMargin: 3, spellingMargin: 3)
+    let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, textAfterLimit: textAfter)
     var corrected: [String: String] = [:]
     for row in rows {
         guard let text = row.text else { continue }
@@ -236,26 +246,54 @@ private func measureCorrector(
     }
     add("app corrector") { corrected[$0.id] }
 
+    try await measureCorrectorLatency(rows, textAfter: textAfter, score: score)
+}
+
+/// Whole runs with Apple's model live, by scope size, after a warm-up, median of 3: Apple's model alone, then
+/// everything, with the number of scoring calls and their time.
+@MainActor
+func measureCorrectorLatency(_ rows: [ProofreadRow], textAfter: Int, score: @escaping EditVerifier.Score) async throws {
+    let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, textAfterLimit: textAfter)
     let assistant = WritingAssistant()
     let live: Corrector.Propose = { text in
         var output = text
         for try await partial in assistant.run(.fixGrammar, on: text) { output = partial }
         return output
     }
-    var times: [Double] = []
-    for language in ["en", "fr", "de", "es", "ar"] {
-        let texts = rows.filter { $0.lang == language && $0.kind != "clean" }.compactMap(\.text)
-        var scope = ""
-        for text in texts where scope.count + text.count + 2 <= 3_000 {
-            scope += (scope.isEmpty ? "" : "\n\n") + text
-        }
+    let calls = Mutex<(count: Int, milliseconds: Double)>((0, 0))
+    let counted: EditVerifier.Score = { before, continuation in
         let start = ContinuousClock.now
-        let outcome = try await corrector.corrections(in: scope, language: language, propose: live, score: score)
-        let elapsed = milliseconds(since: start)
-        times.append(elapsed)
-        print("corrector on \(scope.count) characters (\(language)): \(format(elapsed, 0)) ms, \(outcome.edits.count) edits")
+        defer { calls.withLock { $0 = ($0.count + 1, $0.milliseconds + milliseconds(since: start)) } }
+        return try await score(before, continuation)
     }
-    print("corrector on long scopes p50 \(format(Metrics.percentile(times, 0.5), 0)) ms, max \(format(times.max(), 0)) ms")
+    func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+    _ = try? await live("Warm up the model with a short sentence.")
+    print("\nlang  chars  apple ms  total ms  scores  score ms  edits")
+    for language in ["en", "fr", "ar"] {
+        let texts = rows.filter { $0.lang == language && $0.kind != "clean" }.compactMap(\.text)
+        for size in [300, 600, 1_000, 2_000] {
+            var scope = ""
+            for text in texts where scope.count + text.count + 2 <= size {
+                scope += (scope.isEmpty ? "" : "\n\n") + text
+            }
+            var apple: [Double] = []
+            var totals: [Double] = []
+            var edits = 0
+            for _ in 0..<3 {
+                let start = ContinuousClock.now
+                _ = try? await live(scope)
+                apple.append(milliseconds(since: start))
+                calls.withLock { $0 = (0, 0) }
+                let begin = ContinuousClock.now
+                edits = try await corrector.corrections(in: scope, language: language, propose: live, score: counted).edits.count
+                totals.append(milliseconds(since: begin))
+            }
+            let scored = calls.withLock { $0 }
+            print([language + "  ", String(scope.count).leftPadded(5), format(median(apple), 0).leftPadded(9),
+                   format(median(totals), 0).leftPadded(9), String(scored.count).leftPadded(7),
+                   format(scored.milliseconds, 0).leftPadded(9), String(edits).leftPadded(6)].joined(separator: " "))
+        }
+    }
 }
 
 func loadProofreadRows(from url: URL, limit: Int?) throws -> [ProofreadRow] {
@@ -306,10 +344,10 @@ private func proposeWithFoundationModels(_ rows: [ProofreadRow], options: Option
 }
 
 private func verify(
-    _ edits: [TextEdit], row: ProofreadRow, proposer: String, contextMargin: Double?, score: @escaping EditVerifier.Score
+    _ edits: [TextEdit], row: ProofreadRow, proposer: String, contextMargin: Double?, textAfter: Int, score: @escaping EditVerifier.Score
 ) async throws -> VerifiedRow {
     let start = ContinuousClock.now
-    let result = try await EditVerifier(margin: 0, contextMargin: contextMargin).verify(edits, in: row.text ?? "", score: score)
+    let result = try await EditVerifier(margin: 0, contextMargin: contextMargin, textAfterLimit: textAfter).verify(edits, in: row.text ?? "", score: score)
     return VerifiedRow(
         id: row.id, proposer: proposer, edits: edits.map(\.description), margins: result.margins,
         milliseconds: milliseconds(since: start)
