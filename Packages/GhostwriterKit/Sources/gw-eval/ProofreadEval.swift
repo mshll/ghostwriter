@@ -229,7 +229,7 @@ private func measureCorrector(
     add: (String, (ProofreadRow) -> String?) -> Void
 ) async throws {
     struct CachedFailure: Error {}
-    let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, textAfterLimit: textAfter)
+    let corrector = Corrector(textAfterLimit: textAfter)
     var corrected: [String: String] = [:]
     for row in rows {
         guard let text = row.text else { continue }
@@ -253,7 +253,7 @@ private func measureCorrector(
 /// everything, with the number of scoring calls and their time.
 @MainActor
 func measureCorrectorLatency(_ rows: [ProofreadRow], textAfter: Int, score: @escaping EditVerifier.Score) async throws {
-    let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, textAfterLimit: textAfter)
+    let corrector = Corrector(textAfterLimit: textAfter)
     let assistant = WritingAssistant()
     let live: Corrector.Propose = { text in
         var output = text

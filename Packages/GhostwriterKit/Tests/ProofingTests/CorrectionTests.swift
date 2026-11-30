@@ -278,6 +278,17 @@ private actor Seen {
         #expect(outcome.edits.map(\.replacement) == ["it's", "tomorrow"])
     }
 
+    @Test func anEditBothSourcesProposeNeedsASmallerMargin() async throws {
+        let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, agreedMargin: 0.5)
+        let score: EditVerifier.Score = { _, continuation in continuation.hasPrefix("tomorrow") ? -4 : -5 }
+        let agreed = try await corrector.corrections(
+            in: "see you tomorow", language: "en", propose: { _ in "see you tomorrow" }, score: score
+        )
+        #expect(agreed.edits.map(\.replacement) == ["tomorrow"])
+        let alone = try await corrector.corrections(in: "see you tomorow", language: "en", propose: nil, score: score)
+        #expect(alone.edits.isEmpty)
+    }
+
     @Test func aFailingWritingModelLeavesTheSpellingFixes() async throws {
         struct Unsupported: Error {}
         let outcome = try await corrector.corrections(

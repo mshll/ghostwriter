@@ -31,8 +31,6 @@ final class CompletionCoordinator {
     /// Web apps read the pasteboard well after Command-V, so the next paste waits.
     private static let pasteSettle: Duration = .milliseconds(150)
     /// From `gw-eval --proofread`: the least margin, in nats, at which the suggestion model keeps an edit.
-    private static let proposedEditMargin = 3.0
-    private static let spellingEditMargin = 3.0
     private static let noticeDuration: Duration = .seconds(4)
     private static let autoFixUndoWindow: Duration = .seconds(5)
     private static let knownWordSessions = 3
@@ -1721,7 +1719,7 @@ final class CompletionCoordinator {
         showNotice("Proofreading…", busy: true, in: snapshot, for: nil)
         let outcome: Corrector.Outcome
         do {
-            outcome = try await Corrector(proposedMargin: Self.proposedEditMargin, spellingMargin: Self.spellingEditMargin).corrections(
+            outcome = try await Corrector().corrections(
                 in: scope.text, language: LanguageDetector.language(ofTextBefore: scope.text), propose: propose, score: score,
                 ignoredWords: Set(preferences.ignoredTypoWords), isKnownWord: { [weak self] word in await self?.isKnownWord(word) ?? false }
             )
@@ -1743,6 +1741,7 @@ final class CompletionCoordinator {
         if let error = outcome.proposerError {
             Self.log.info("Proofread without Apple's model: \(error.localizedDescription, privacy: .public)")
         }
+        Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public): \(outcome.edits.count, privacy: .public) edits")
         guard !outcome.edits.isEmpty else {
             if propose != nil, outcome.proposerError == nil {
                 showNotice("✓ No errors", in: latest)

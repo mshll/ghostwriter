@@ -12,13 +12,22 @@ public struct Corrector {
         public var proposerError: (any Error)?
     }
 
+    /// The margins, in nats, by which the suggestion model must prefer an edit to the text as written.
     public var proposedMargin: Double
     public var spellingMargin: Double
+    public var variantMargin: Double
+    /// For an edit the writing model and the spell checker both propose.
+    public var agreedMargin: Double
     public var textAfterLimit: Int
 
-    public init(proposedMargin: Double, spellingMargin: Double, textAfterLimit: Int = EditVerifier.defaultTextAfter) {
+    public init(
+        proposedMargin: Double = 3, spellingMargin: Double = 3, variantMargin: Double = 1, agreedMargin: Double = 0.5,
+        textAfterLimit: Int = EditVerifier.defaultTextAfter
+    ) {
         self.proposedMargin = proposedMargin
         self.spellingMargin = spellingMargin
+        self.variantMargin = variantMargin
+        self.agreedMargin = agreedMargin
         self.textAfterLimit = textAfterLimit
     }
 
@@ -37,17 +46,26 @@ public struct Corrector {
             let (edits, error) = try await proposal
             return Outcome(edits: allowed(edits), proposerError: error)
         }
-        var spelled: [TextEdit] = []
+        var spelled: [ScoredEdit] = []
         for scored in try await SpellCheck.proposedEdits(in: text, language: language, textAfterLimit: textAfterLimit, score: score)
-        where scored.margin >= spellingMargin {
-            if await !isKnownWord(scored.edit.original) { spelled.append(scored.edit) }
+        where await !isKnownWord(scored.edit.original) {
+            spelled.append(scored)
         }
         let variants = try await SpellingVariants.proposedEdits(in: text, textAfterLimit: textAfterLimit, score: score)
-            .filter { $0.margin >= spellingMargin }.map(\.edit)
-        let fromSpelling = allowed(Self.merge(spelled, variants))
         let (proposed, proposerError) = try await proposal
-        let fromModel = try await EditVerifier(margin: proposedMargin, textAfterLimit: textAfterLimit).verify(allowed(proposed), in: text, score: score).accepted
-        return Outcome(edits: Self.merge(fromModel, fromSpelling), proposerError: proposerError)
+        let checked = allowed(proposed)
+        let margins = try await EditVerifier(margin: proposedMargin, textAfterLimit: textAfterLimit).verify(checked, in: text, score: score).margins
+        let modelled = zip(checked, margins).compactMap { edit, margin in margin.map { ScoredEdit(edit: edit, margin: $0) } }
+        let fromModel = Self.kept(modelled, margin: proposedMargin, agreeing: spelled, agreedMargin: agreedMargin)
+        let fromSpelling = Self.kept(spelled, margin: spellingMargin, agreeing: modelled, agreedMargin: agreedMargin)
+        let fromVariants = variants.filter { $0.margin >= variantMargin }.map(\.edit)
+        return Outcome(edits: Self.merge(fromModel, allowed(Self.merge(fromSpelling, fromVariants))), proposerError: proposerError)
+    }
+
+    /// The edits with at least `margin`, or `agreedMargin` where the other source proposes the same edit.
+    static func kept(_ edits: [ScoredEdit], margin: Double, agreeing other: [ScoredEdit], agreedMargin: Double) -> [TextEdit] {
+        let agreed = Set(other.filter { $0.margin >= agreedMargin }.map(\.edit))
+        return edits.filter { $0.margin >= (agreed.contains($0.edit) ? agreedMargin : margin) }.map(\.edit)
     }
 
     /// Unchecked edits stand only if they do not rewrite much of the text.
