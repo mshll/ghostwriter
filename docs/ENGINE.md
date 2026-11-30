@@ -96,6 +96,14 @@ When a space or punctuation finishes a word, `Proofing` asks the system spell ch
 
 Automatic fixes need a larger margin, and the best guess must lead the next one, so a word with two plausible fixes is offered, not fixed. They run only in English, French, German and Spanish, where `gw-eval --typos` measured them right about 98% of the time.
 
+### Proofreading
+
+Proofread corrects the selection, or the text around the cursor in whole paragraphs, up to 3,000 characters, with earlier paragraphs first. It runs from a shortcut or a tap of one modifier key on its own (right ⌘ by default): the key must go down and up within 400 ms with no other key, modifier or click between.
+
+Two sources propose edits, at the same time. Apple's on-device model rewrites the text with spelling, grammar and punctuation fixed, and `TextEdit` splits its output into word edits. The spell checker proposes, for each misspelled word, the guess the suggestion model finds most likely in its place. In Arabic, words the spell checker accepts either way get their common variants proposed too: hamza on a leading alif, and taa marbuta or alif maqsura at the end. The suggestion model then reads every proposed edit in place: it scores the text as written and the edited text, each followed by the rest of the sentence, and keeps the edit only when the edited text is more likely by a margin of 3 nats. Earlier edits it keeps stay in the text it reads for later ones. This removes most of the words Apple's model changes without need, and it keeps spelling fixes in languages Apple's model does not support, such as Arabic. Without the suggestion model, Apple's edits are kept unless they rewrite much of the text.
+
+`EditPlan` makes the edits in place, from the last edit to the first: it selects the word and types the replacement. Where the app reports the selection back as set through Accessibility, the selection is set directly; otherwise arrow keys and Shift-Left move there, which takes a few milliseconds per character. Before typing, the selection must hold the word that was read, or the remaining edits are left undone. Text and formatting around the edited words stay as they are, and the caret ends where it was. Triggering proofread again while the text is unchanged makes the reverse edits.
+
 ## Results
 
 Measured with `gw-eval` on 352 rows of recent web text in 7 languages, typed at 6 characters per second ([EVALUATION.md](EVALUATION.md)):

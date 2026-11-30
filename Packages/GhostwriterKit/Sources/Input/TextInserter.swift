@@ -35,11 +35,13 @@ public enum TextInserter {
         }
     }
 
-    public static func moveCaretLeft(count: Int, in pid: pid_t) async {
-        guard count > 0, let source = markedSource() else { return }
-        for _ in 0..<count {
+    /// Arrow keys, one per character: negative moves left. A single Right collapses a selection to its end.
+    public static func moveCaret(by offset: Int, in pid: pid_t) async {
+        guard offset != 0, let source = markedSource() else { return }
+        let keyCode = offset < 0 ? kVK_LeftArrow : kVK_RightArrow
+        for _ in 0..<abs(offset) {
             for keyDown in [true, false] {
-                post(keyCode: kVK_LeftArrow, keyDown: keyDown, flags: [], source: source, to: pid)
+                post(keyCode: keyCode, keyDown: keyDown, flags: [], source: source, to: pid)
                 await pause()
             }
         }

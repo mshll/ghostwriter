@@ -35,7 +35,6 @@ import Testing
         #expect(proofread.isUnchanged)
         #expect(proofread.deleteCount == 0)
         #expect(proofread.insertion.isEmpty)
-        #expect(proofread.changes.isEmpty)
     }
 
     @Test func modelOutputKeepsTheOriginalWhitespace() {
@@ -68,28 +67,7 @@ import Testing
     }
 }
 
-@Suite struct ProofreadChanges {
-    @Test func pairsReplacedWords() {
-        let changes = Proofread(original: "I recieve teh mail today", corrected: "I receive the mail today").changes
-        #expect(changes == [.init(old: "recieve teh", new: "receive the")])
-    }
-
-    @Test func listsSeparateChangesInOrder() {
-        let changes = Proofread(original: "teh cat sat on teh mat", corrected: "the cat sat on the mat").changes
-        #expect(changes == [.init(old: "teh", new: "the"), .init(old: "teh", new: "the")])
-    }
-
-    @Test func reportsInsertionsAndRemovals() {
-        #expect(Proofread(original: "I going", corrected: "I am going").changes == [.init(old: "", new: "am")])
-        #expect(Proofread(original: "the the cat", corrected: "the cat").changes == [.init(old: "the", new: "")])
-    }
-
-    @Test func whitespaceOnlyChangesListNoWords() {
-        let proofread = Proofread(original: "a  b", corrected: "a b")
-        #expect(!proofread.isUnchanged)
-        #expect(proofread.changes.isEmpty)
-    }
-
+@Suite struct ProofreadRewrites {
     @Test func flagsRewrites() {
         #expect(Proofread(original: "can you send me the file", corrected: "Sure, here is the file you asked for").rewritesTooMuch)
         #expect(Proofread(original: "whats the capital of france", corrected: "The capital of France is Paris.").rewritesTooMuch)

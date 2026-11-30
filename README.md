@@ -25,7 +25,7 @@ Press Tab. That's the interface. Tab takes the next word, and the key above Tab 
 - **Reads the context.** It can use the text near your cursor, such as the message you reply to, and text you copied recently. Switch from a product page to Notes, and it knows the page you just left.
 - **Longer drafts.** The next sentence or paragraph, on demand.
 - **Actions for selected text.** Rephrase, fix grammar, shorten, change the tone, translate or find synonyms, with Apple Intelligence on this Mac.
-- **Proofread with one shortcut.** Fixes spelling, grammar and punctuation in the selection, or in the paragraph before the cursor, and keeps your wording. Press the shortcut again to undo.
+- **Proofread with one tap.** Tap the right <kbd>⌘</kbd> key on its own, or press a shortcut: spelling, grammar and punctuation are fixed in place in the text around the cursor, or in the selection. Only words with mistakes change; the rest of your text and its formatting stay as they are. Tap again to undo.
 - **Snippets.** Short triggers for long text: type `;addr` to insert your address. Placeholders: `{date}`, `{time}`, `{clipboard}`, `{cursor}` and `{ai: instruction}`.
 - **Your rules for each app.** Run in every app or only in the apps you choose. Turn suggestions off, stop recording, change the insertion method or add instructions for one app.
 - **Typo fixes.** A misspelled word is struck through with the fix next to it: Tab applies it, Esc keeps your word. Names and words you write often are left alone. Optionally, obvious typos are fixed as you type, and Delete right after undoes the fix.
@@ -85,11 +85,12 @@ Turn off macOS's own inline predictions so they do not compete: System Settings 
 | <kbd>⌥</kbd> <kbd>`</kbd> | Write a longer draft |
 | <kbd>⌃</kbd> <kbd>`</kbd> | Suggest now |
 | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>`</kbd> | Actions for selected text |
-| <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>`</kbd> | Proofread the selection or the current paragraph (press again to undo) |
+| Right <kbd>⌘</kbd>, tapped on its own | Proofread the selection or the text around the cursor (tap again to undo) |
+| <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>`</kbd> | Proofread, as a shortcut |
 | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>`</kbd> | Turn suggestions off or on |
 | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>`</kbd> | Pause in the current app for 15 minutes |
 
-Tab and the key above Tab act only while a suggestion shows. At other times they type as usual. You can change every key in Settings > Shortcuts.
+Tab and the key above Tab act only while a suggestion shows. At other times they type as usual. You can change every key in Settings > Shortcuts, and the proofread key in Settings > Selection Actions.
 
 ## Models
 
@@ -125,7 +126,7 @@ Some apps handle typed text in an unusual way. In Settings > Apps, set "Insert t
 <details>
 <summary><strong>Does it use Apple Intelligence?</strong></summary>
 
-Only for the actions on selected text, the proofread shortcut and the `{ai: …}` snippet placeholder. Autocomplete and typo fixes use Ghostwriter's own model, because it is faster and more accurate for these tasks. If Apple Intelligence is off or unavailable, those actions are hidden and the proofread shortcut is turned off.
+For the actions on selected text, the `{ai: …}` snippet placeholder, and the grammar part of proofreading. Autocomplete and typo fixes use Ghostwriter's own model, because it is faster and more accurate for these tasks, and that model also checks every edit Apple's model proposes before it is made. If Apple Intelligence is off or unavailable, the actions are hidden and proofreading fixes spelling only.
 </details>
 
 <details>

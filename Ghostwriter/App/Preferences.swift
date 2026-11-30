@@ -197,6 +197,16 @@ final class Preferences {
         set { setValue(newValue, \.proofreadEnabled) }
     }
 
+    var proofreadsOnTap: Bool {
+        get { value(\.proofreadsOnTap, default: true) }
+        set { setValue(newValue, \.proofreadsOnTap) }
+    }
+
+    var proofreadTapKey: TapKey {
+        get { value(\.proofreadTapKey, default: .rightCommand) }
+        set { setValue(newValue, \.proofreadTapKey) }
+    }
+
     var showsSelectionActionsOnSelect: Bool {
         get { value(\.showsSelectionActionsOnSelect, default: false) }
         set { setValue(newValue, \.showsSelectionActionsOnSelect) }
@@ -394,6 +404,7 @@ extension EscapeBehavior: PreferenceValue {}
 extension AppScope: PreferenceValue {}
 extension SettingsPane: PreferenceValue {}
 extension OnboardingStep: PreferenceValue {}
+extension TapKey: PreferenceValue {}
 
 extension Set: PreferenceValue where Element: RawRepresentable, Element.RawValue == String {
     init?(storedValue: Any) {
