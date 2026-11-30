@@ -289,6 +289,20 @@ private actor Seen {
         #expect(alone.edits.isEmpty)
     }
 
+    @Test func aWordWrittenOftenIsFixedOnlyWhenTheWritingModelAgrees() async throws {
+        let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, agreedMargin: 0.5)
+        let score: EditVerifier.Score = { _, continuation in continuation.hasPrefix("tomorrow") ? -4 : -5 }
+        let agreed = try await corrector.corrections(
+            in: "see you tomorow", language: "en", propose: { _ in "see you tomorrow" }, score: score, isKnownWord: { _ in true }
+        )
+        #expect(agreed.edits.map(\.replacement) == ["tomorrow"])
+        let alone = try await corrector.corrections(
+            in: "see you tomorow", language: "en", propose: nil, score: { _, continuation in continuation.hasPrefix("tomorrow") ? -1 : -9 },
+            isKnownWord: { _ in true }
+        )
+        #expect(alone.edits.isEmpty)
+    }
+
     @Test func aFailingWritingModelLeavesTheSpellingFixes() async throws {
         struct Unsupported: Error {}
         let outcome = try await corrector.corrections(

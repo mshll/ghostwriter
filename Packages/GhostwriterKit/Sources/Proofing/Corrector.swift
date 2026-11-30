@@ -10,6 +10,18 @@ public struct Corrector {
         public var edits: [TextEdit]
         /// Why the writing model proposed nothing, when it failed.
         public var proposerError: (any Error)?
+        /// How many edits each source proposed and how many were kept, for diagnostics.
+        public var counts = Counts()
+    }
+
+    public struct Counts: Sendable, CustomStringConvertible {
+        public var proposed = 0, keptProposed = 0
+        public var spelled = 0, knownWords = 0, keptSpelled = 0
+        public var variants = 0, keptVariants = 0
+
+        public var description: String {
+            "writing model \(keptProposed)/\(proposed), spelling \(keptSpelled)/\(spelled) (\(knownWords) known words), variants \(keptVariants)/\(variants)"
+        }
     }
 
     /// The margins, in nats, by which the suggestion model must prefer an edit to the text as written.
@@ -32,8 +44,9 @@ public struct Corrector {
     }
 
     /// Without `score`, the writing model's edits stand unchecked unless they rewrite much of the text, and the
-    /// spell checker proposes nothing. No edit changes a word in `ignoredWords` (lowercased), and the spell
-    /// checker leaves alone words `isKnownWord` says the person writes often.
+    /// spell checker proposes nothing. No edit changes a word in `ignoredWords` (lowercased). The spell checker
+    /// alone leaves words `isKnownWord` says the person writes often, but its fix still counts as agreement when
+    /// the writing model proposes the same one.
     public func corrections(
         in text: String, language: String?, propose: Propose?, score: EditVerifier.Score?,
         ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }
@@ -46,20 +59,34 @@ public struct Corrector {
             let (edits, error) = try await proposal
             return Outcome(edits: allowed(edits), proposerError: error)
         }
+        var counts = Counts()
         var spelled: [ScoredEdit] = []
-        for scored in try await SpellCheck.proposedEdits(in: text, language: language, textAfterLimit: textAfterLimit, score: score)
-        where await !isKnownWord(scored.edit.original) {
-            spelled.append(scored)
+        var knownWords: [ScoredEdit] = []
+        for scored in try await SpellCheck.proposedEdits(in: text, language: language, textAfterLimit: textAfterLimit, score: score) {
+            counts.spelled += 1
+            if await isKnownWord(scored.edit.original) {
+                counts.knownWords += 1
+                knownWords.append(scored)
+            } else {
+                spelled.append(scored)
+            }
         }
         let variants = try await SpellingVariants.proposedEdits(in: text, textAfterLimit: textAfterLimit, score: score)
         let (proposed, proposerError) = try await proposal
         let checked = allowed(proposed)
         let margins = try await EditVerifier(margin: proposedMargin, textAfterLimit: textAfterLimit).verify(checked, in: text, score: score).margins
         let modelled = zip(checked, margins).compactMap { edit, margin in margin.map { ScoredEdit(edit: edit, margin: $0) } }
-        let fromModel = Self.kept(modelled, margin: proposedMargin, agreeing: spelled, agreedMargin: agreedMargin)
+        let fromModel = Self.kept(modelled, margin: proposedMargin, agreeing: spelled + knownWords, agreedMargin: agreedMargin)
         let fromSpelling = Self.kept(spelled, margin: spellingMargin, agreeing: modelled, agreedMargin: agreedMargin)
         let fromVariants = variants.filter { $0.margin >= variantMargin }.map(\.edit)
-        return Outcome(edits: Self.merge(fromModel, allowed(Self.merge(fromSpelling, fromVariants))), proposerError: proposerError)
+        counts.proposed = checked.count
+        counts.keptProposed = fromModel.count
+        counts.keptSpelled = fromSpelling.count
+        counts.variants = variants.count
+        counts.keptVariants = fromVariants.count
+        return Outcome(
+            edits: Self.merge(fromModel, allowed(Self.merge(fromSpelling, fromVariants))), proposerError: proposerError, counts: counts
+        )
     }
 
     /// The edits with at least `margin`, or `agreedMargin` where the other source proposes the same edit.

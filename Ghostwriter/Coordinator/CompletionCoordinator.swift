@@ -1741,7 +1741,7 @@ final class CompletionCoordinator {
         if let error = outcome.proposerError {
             Self.log.info("Proofread without Apple's model: \(error.localizedDescription, privacy: .public)")
         }
-        Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public): \(outcome.edits.count, privacy: .public) edits")
+        Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
         guard !outcome.edits.isEmpty else {
             if propose != nil, outcome.proposerError == nil {
                 showNotice("✓ No errors", in: latest)
