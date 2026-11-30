@@ -45,6 +45,29 @@ public enum TextInserter {
         }
     }
 
+    /// Left, then Right: an input method commits the character it composes on an arrow key, and the caret ends
+    /// where it was. For terminals, where Shift-Left moves the cursor instead of selecting.
+    public static func commitComposition(in pid: pid_t) async {
+        guard let source = markedSource() else { return }
+        for keyCode in [kVK_LeftArrow, kVK_RightArrow] {
+            for keyDown in [true, false] {
+                post(keyCode: keyCode, keyDown: keyDown, flags: [], source: source, to: pid)
+                await pause()
+            }
+        }
+    }
+
+    /// Shift-Left also makes an input method commit the character it composes, so the selection holds it.
+    public static func selectBackward(count: Int, in pid: pid_t) async {
+        guard count > 0, let source = markedSource() else { return }
+        for _ in 0..<count {
+            for keyDown in [true, false] {
+                post(keyCode: kVK_LeftArrow, keyDown: keyDown, flags: .maskShift, source: source, to: pid)
+                await pause()
+            }
+        }
+    }
+
     /// Keys posted while the user still holds a shortcut's modifiers act as shortcuts: Command-Delete deletes
     /// the whole line. Returns false if the modifiers are still down at the timeout.
     public static func waitForModifierRelease(timeout: Duration = .seconds(3)) async -> Bool {

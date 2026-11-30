@@ -10,6 +10,8 @@ struct TerminalAgentPrompt: Equatable {
     var anchor: NSRange
     /// The first cell of the draft on the prompt line, when that line has one.
     var draftStart: Int?
+    /// The cell just before the draft: the prompt glyph or the space after it, one column wide.
+    var leadCell: Int
     /// The agent's output above the box, without rules and the status line over the box.
     var transcript: String
 
@@ -100,6 +102,7 @@ struct TerminalAgentPrompt: Equatable {
             textAfter: after,
             anchor: anchor,
             draftStart: draftStart(promptRow, prefix: prefix),
+            leadCell: promptRow.location + prefix.contentColumn - 1,
             transcript: transcript(rows[..<(promptIndex - 1)])
         )
     }
@@ -111,6 +114,7 @@ struct TerminalAgentPrompt: Equatable {
             textAfter: "",
             anchor: NSRange(location: row.location + cell, length: 1),
             draftStart: draftStart(row, prefix: prefix),
+            leadCell: row.location + prefix.contentColumn - 1,
             transcript: transcript(rows[..<(promptIndex - 1)])
         )
     }

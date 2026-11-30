@@ -9,7 +9,8 @@ private let log = Logger.gw("input")
 @MainActor
 public final class KeyMonitor {
     public var onKey: ((KeyEvent) -> Void)?
-    public var onPointer: (() -> Void)?
+    /// A click or a scroll. `isClick` is false for a scroll.
+    public var onPointer: ((_ isClick: Bool) -> Void)?
 
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
@@ -46,8 +47,9 @@ public final class KeyMonitor {
         tapSource = source
         pointerMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onPointer?() }
+        ) { [weak self] event in
+            let isClick = event.type != .scrollWheel
+            MainActor.assumeIsolated { self?.onPointer?(isClick) }
         }
         return true
     }

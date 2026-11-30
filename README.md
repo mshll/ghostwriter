@@ -113,7 +113,7 @@ To use your own model, put a base `.gguf` file in `~/Library/Application Support
 <details>
 <summary><strong>Suggestions do not appear in an app.</strong></summary>
 
-Some apps, often web or Electron apps, do not give their text to Accessibility. Open Settings > Apps, add the app and turn on "Improve compatibility". If the app still hides its text, allow Screen Recording so Ghostwriter can read text from a screenshot of the window. In a field where suggestions do not start automatically, press Suggest now (<kbd>⌃</kbd> <kbd>`</kbd>).
+Some apps, often web or Electron apps, do not give their text to Accessibility. Open Settings > Apps, add the app and turn on "Improve compatibility". If the app still hides its text, allow Screen Recording so Ghostwriter can read text from a screenshot of the window. VS Code and editors built on it give the text of their chat box only while `editor.accessibilitySupport` is `auto` or `on`: if you answered No when VS Code asked about screen reader usage, set it back and restart VS Code. In a field where suggestions do not start automatically, press Suggest now (<kbd>⌃</kbd> <kbd>`</kbd>).
 </details>
 
 <details>

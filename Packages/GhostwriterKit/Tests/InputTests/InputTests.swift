@@ -241,3 +241,73 @@ import Testing
         #expect(code == 10 || code == 50)
     }
 }
+
+@Suite struct InputSourceTests {
+    @Test func koreanAndVietnameseEditInPlace() {
+        #expect(InputSource.kind(languages: ["ko"], asciiCapable: false) == .inlineInputMethod)
+        #expect(InputSource.kind(languages: ["vi"], asciiCapable: true) == .inlineInputMethod)
+    }
+
+    @Test func otherInputMethodsConvert() {
+        #expect(InputSource.kind(languages: ["ja"], asciiCapable: false) == .inputMethod)
+        #expect(InputSource.kind(languages: ["zh-Hans"], asciiCapable: false) == .inputMethod)
+        #expect(InputSource.kind(languages: [], asciiCapable: false) == .inputMethod)
+    }
+
+    /// The Japanese input method's Roman mode reports English and ASCII.
+    @Test func asciiModesTypeLettersAsTheyAre() {
+        #expect(InputSource.kind(languages: ["en"], asciiCapable: true) == .keyboardLayout)
+    }
+}
+
+@Suite struct KeyCompositionTests {
+    @Test func returnCommitsWhatTheKeysStarted() {
+        var composition = KeyComposition()
+        composition.typed("k", textBefore: "今日は", commitsOnSpace: false)
+        #expect(composition.isActive)
+        composition.typed(" ", textBefore: "今日はか", commitsOnSpace: false)
+        #expect(composition.isActive)
+        composition.committed()
+        #expect(!composition.isActive)
+    }
+
+    @Test func spaceAndDigitsPickACandidateWhereTheInputMethodSaysSo() {
+        var composition = KeyComposition()
+        composition.typed("n", textBefore: "", commitsOnSpace: true)
+        composition.typed(" ", textBefore: "n", commitsOnSpace: true)
+        #expect(!composition.isActive)
+        composition.typed("h", textBefore: "你", commitsOnSpace: true)
+        composition.typed("2", textBefore: "你h", commitsOnSpace: true)
+        #expect(!composition.isActive)
+        composition.typed("x", textBefore: "你好", commitsOnSpace: true)
+        composition.typed("'", textBefore: "你好x", commitsOnSpace: true)
+        #expect(composition.isActive)
+        composition.typed(",", textBefore: "你好x'", commitsOnSpace: true)
+        #expect(!composition.isActive)
+    }
+
+    @Test func keysTypedAsIsStartNothing() {
+        var composition = KeyComposition()
+        composition.typed(" ", textBefore: "你好", commitsOnSpace: false)
+        #expect(!composition.isActive)
+        composition.typed("3", textBefore: "你好", commitsOnSpace: true)
+        composition.typed(",", textBefore: "你好", commitsOnSpace: true)
+        #expect(!composition.isActive)
+    }
+
+    @Test func removingTheComposedTextEndsItOnlyAfterItShowed() {
+        var composition = KeyComposition()
+        composition.typed("k", textBefore: "今日は", commitsOnSpace: false)
+        composition.read(textBefore: "今日は")
+        #expect(composition.isActive)
+        composition.read(textBefore: "今日はk")
+        composition.read(textBefore: "今日は")
+        #expect(!composition.isActive)
+    }
+
+    @Test func onlySimplifiedChineseInputMethodsCommitOnSpace() {
+        #expect(InputSource.commitsOnSpace(sourceID: "com.apple.inputmethod.SCIM.ITABC"))
+        #expect(!InputSource.commitsOnSpace(sourceID: "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"))
+        #expect(!InputSource.commitsOnSpace(sourceID: "com.apple.inputmethod.TCIM.Zhuyin"))
+    }
+}

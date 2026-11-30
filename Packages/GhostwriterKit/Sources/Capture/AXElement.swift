@@ -211,4 +211,5 @@ enum AXName {
     static let fontBold = "AXFontBold"
     static let fontItalic = "AXFontItalic"
     static let foregroundColorText = "AXForegroundColor"
+    static let markedRange = "AXTextInputMarkedRange"
 }

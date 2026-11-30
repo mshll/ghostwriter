@@ -195,6 +195,7 @@ struct FieldReader {
         let element = context.element
         let attributes = try element.values([
             kAXSelectedTextRangeAttribute, kAXNumberOfCharactersAttribute, kAXPositionAttribute, kAXSizeAttribute,
+            AXName.markedRange,
         ])
         let frame = Self.frame(attributes)
         let count = AXDecode.int(attributes[kAXNumberOfCharactersAttribute])
@@ -242,7 +243,8 @@ struct FieldReader {
             url: context.url,
             language: context.language,
             caretIsEstimated: caret.source == .estimate,
-            visibleTextEnd: visibleTextEnd
+            visibleTextEnd: visibleTextEnd,
+            composingLength: AXDecode.range(attributes[AXName.markedRange]).map(\.length)
         ))
     }
 
@@ -283,6 +285,7 @@ struct FieldReader {
         let fieldFrame = CGRect(
             x: draftStart.minX, y: draftStart.minY, width: right - draftStart.minX, height: caret.maxY - draftStart.minY
         )
+        let cellWidth = try cellBounds(element, NSRange(location: start + prompt.leadCell, length: 1))?.width
 
         return .field(FieldSnapshot(
             id: FieldID(pid: app.identity.pid, elementHash: element.cfHash),
@@ -295,7 +298,8 @@ struct FieldReader {
             kind: .terminal,
             direction: FieldClassifier.direction(before: prompt.textBefore, after: prompt.textAfter),
             windowTitle: context.windowTitle,
-            transcript: prompt.transcript
+            transcript: prompt.transcript,
+            cellWidth: cellWidth
         ))
     }
 

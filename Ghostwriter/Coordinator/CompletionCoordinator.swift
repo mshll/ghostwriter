@@ -68,6 +68,9 @@ final class CompletionCoordinator {
     private var pausedUntil: ContinuousClock.Instant?
     private var typedTail = ""
     private var typedSinceRead = ""
+    private var convertingField: FieldID?
+    private var keyComposition = KeyComposition()
+    private var keyCommitPending = false
     private var editedSinceRead = false
     private var terminalSpaces: (visible: String, spaces: String)?
     private var deleteSettle: Task<Void, Never>?
@@ -104,7 +107,7 @@ final class CompletionCoordinator {
         setUpRecentWindows()
         appActivated(NSWorkspace.shared.frontmostApplication.map(Self.identity))
         keys.onKey = { [weak self] event in self?.handleKey(event) }
-        keys.onPointer = { [weak self] in self?.pointerMoved() }
+        keys.onPointer = { [weak self] isClick in self?.pointerMoved(isClick: isClick) }
         power.onChange = { [weak self] in self?.models.reconcile() }
         models.onReady = { [weak self] in self?.restageAfterLoad() }
         BackgroundSampling.isAllowed = { [weak self] in self?.preferences.ocrEnabled ?? false }
@@ -326,9 +329,14 @@ final class CompletionCoordinator {
     private func textChanged(_ read: FieldSnapshot) {
         let snapshot = read.kind == .terminal ? withTypedSpaces(read) : read
         guard snapshot != field else {
+            if keyCommitPending, isTyping {
+                keyCommitPending = false
+                requestCompletion(for: snapshot)
+            }
             rereadLaggingTerminal(snapshot)
             return
         }
+        keyCommitPending = false
         settleTyped(against: snapshot)
         // The read does not show everything typed or inserted yet (apps report late, long accepts go in chunks).
         // The suggestion already follows that text and the engine has it or gets it from the next read, so a
@@ -341,7 +349,15 @@ final class CompletionCoordinator {
         } ?? false
         let selectionChanged = field?.selectedText != snapshot.selectedText
         let startsDraft = field?.textBefore.isEmpty == true && !snapshot.textBefore.isEmpty
+        if field?.id == snapshot.id {
+            keyComposition.read(textBefore: snapshot.textBefore)
+        } else {
+            keyComposition.end()
+        }
         field = snapshot
+        if (snapshot.composingLength ?? 0) > 0 {
+            convertingField = snapshot.id
+        }
         if appState.isPaused(bundleID: snapshot.app.bundleID) {
             hideAll()
             cancelGeneration()
@@ -401,22 +417,30 @@ final class CompletionCoordinator {
     }
 
     /// A terminal shows no spaces after the last character, so spaces typed at the end of a draft are added back
-    /// while the terminal still shows the same text.
+    /// while the terminal still shows the same text, and the caret moves on one cell for each.
     private func withTypedSpaces(_ read: FieldSnapshot) -> FieldSnapshot {
         var snapshot = read
+        snapshot.textBefore += typedSpaces(after: read)
+        if let width = read.cellWidth {
+            snapshot.caretRect.origin.x += CGFloat(snapshot.textBefore.count - read.textBefore.count) * width
+        }
+        return snapshot
+    }
+
+    private func typedSpaces(after read: FieldSnapshot) -> String {
+        var spaces = ""
         if let terminalSpaces, terminalSpaces.visible == read.textBefore {
-            snapshot.textBefore += terminalSpaces.spaces
+            spaces = terminalSpaces.spaces
         } else {
             terminalSpaces = nil
         }
         guard !editedSinceRead, let field, field.id == read.id,
-              let appended = TextContinuation.appended(from: field.textBefore, to: snapshot.textBefore),
-              typedSinceRead.hasPrefix(appended) else { return snapshot }
+              let appended = TextContinuation.appended(from: field.textBefore, to: read.textBefore + spaces),
+              typedSinceRead.hasPrefix(appended) else { return spaces }
         let rest = typedSinceRead.dropFirst(appended.count)
-        guard !rest.isEmpty, rest.allSatisfy({ $0 == " " }) else { return snapshot }
-        terminalSpaces = (read.textBefore, (terminalSpaces?.spaces ?? "") + rest)
-        snapshot.textBefore += rest
-        return snapshot
+        guard !rest.isEmpty, rest.allSatisfy({ $0 == " " }) else { return spaces }
+        terminalSpaces = (read.textBefore, spaces + rest)
+        return spaces + rest
     }
 
     /// Terminals report no text changes, and their text follows a keystroke a few frames late.
@@ -435,6 +459,17 @@ final class CompletionCoordinator {
             return
         }
         typedSinceRead.removeFirst(appended.count)
+    }
+
+    private var isComposing: Bool {
+        (field?.composingLength ?? 0) > 0 || keyComposition.isActive
+    }
+
+    /// A field that reported text an input method still converts shows when it is committed. Other apps never
+    /// report it (Chrome), so there the keys tell.
+    private func isCommitted(_ snapshot: FieldSnapshot) -> Bool {
+        if let length = snapshot.composingLength, length > 0 { return false }
+        return snapshot.id == convertingField || !keyComposition.isActive
     }
 
     private var isTyping: Bool {
@@ -461,11 +496,20 @@ final class CompletionCoordinator {
         switch event.kind {
         case .character:
             lastTyping = .now
-            typedSinceRead += event.characters
             typedTail = String((typedTail + event.characters).suffix(64))
             recorder.typed(event.characters.count)
             charactersSinceExamples += event.characters.count
-            followTypedCharacters(event.characters)
+            // An input method turns keys into other text, so only the field read shows what was typed.
+            switch InputSource.current {
+            case .keyboardLayout:
+                typedSinceRead += event.characters
+                followTypedCharacters(event.characters)
+            case .inputMethod:
+                keyComposition.typed(event.characters, textBefore: field?.textBefore, commitsOnSpace: InputSource.commitsOnSpace)
+                if keyComposition.isActive { hideSuggestion() }
+            case .inlineInputMethod:
+                break
+            }
             expandSnippetIfNeeded()
             scheduleRefresh()
         case .deleteBackward, .deleteForward:
@@ -481,7 +525,14 @@ final class CompletionCoordinator {
             }
             scheduleRefresh()
             settleAfterDeleting()
+        case .returnKey where keyComposition.isActive:
+            // Return commits the composition. The text often stays as it was, so the next read may show no change.
+            lastTyping = .now
+            keyComposition.committed()
+            keyCommitPending = true
+            scheduleRefresh()
         case .returnKey, .tab:
+            if isComposing { lastTyping = .now }
             typedTail = ""
             editedSinceRead = true
             hideSuggestion()
@@ -490,6 +541,9 @@ final class CompletionCoordinator {
             proofreading?.cancel()
             hideAll()
             cancelGeneration()
+        case .navigation where isComposing:
+            // The arrows pick among the input method's candidates.
+            scheduleRefresh()
         case .navigation, .shortcut:
             typedTail = ""
             lastTyping = nil
@@ -544,8 +598,10 @@ final class CompletionCoordinator {
         deleteSettle = nil
     }
 
-    private func pointerMoved() {
+    private func pointerMoved(isClick: Bool) {
         pointerMovedLast = true
+        // A click commits what an input method composes; a scroll leaves it.
+        if isClick { keyComposition.end() }
         clearAutoFixUndo()
         endDeleting()
         guard field != nil else { return }
@@ -577,7 +633,8 @@ final class CompletionCoordinator {
 
     /// Inline text changes replace the running request without cancelling the engine: it keeps whatever of its
     /// search still fits the new text.
-    private func requestCompletion(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode = .inline, forced: Bool = false) {
+    private func requestCompletion(for read: FieldSnapshot, mode: CompletionRequest.Mode = .inline, forced: Bool = false) {
+        let snapshot = withoutComposedLetter(read)
         guard mayComplete(snapshot, forced: forced) else {
             cancelGeneration()
             return
@@ -592,6 +649,16 @@ final class CompletionCoordinator {
             detachSuggestions()
         }
         startGeneration(for: snapshot, mode: mode, forced: forced)
+    }
+
+    /// A lone Hangul letter at the caret is the start of a syllable the input method still composes. The model
+    /// writes that syllable, and the suggestion follows the keys typed into it.
+    private func withoutComposedLetter(_ read: FieldSnapshot) -> FieldSnapshot {
+        guard let last = read.textBefore.last, Hangul.isJamo(last), InputSource.current == .inlineInputMethod
+        else { return read }
+        var snapshot = read
+        snapshot.textBefore.removeLast()
+        return snapshot
     }
 
     private func startGeneration(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode, forced: Bool) {
@@ -742,7 +809,7 @@ final class CompletionCoordinator {
         guard rule.completionsEnabled != false, isOnEverywhere else { return false }
         if forced { return true }
         if isBrieflyPaused { return false }
-        if InputSource.isInputMethodActive { return false }
+        if InputSource.current == .inputMethod, !isCommitted(snapshot) { return false }
         if power.isOnBattery, preferences.batteryOnDemandOnly { return false }
         if snapshot.isSingleWord { return false }
         if snapshot.isMidLine, !(rule.midLineEnabled ?? preferences.midLineEnabled) { return false }
@@ -1022,29 +1089,54 @@ final class CompletionCoordinator {
         )
         guard !chunk.isEmpty else { return }
         noteUsed(current, in: snapshot)
-        typedSinceRead += chunk
-        suggestion = current.advanced(to: current.anchor + chunk)
+        let insertion = committingComposition(current.insertion(of: chunk), in: snapshot, after: current.anchor)
+        let predicted = followInsertion(insertion, into: snapshot)
+        suggestion = current.advanced(to: String(current.anchor.dropLast(insertion.replacing)) + insertion.text)
         // The ghost stays up: the inserted word lands on its own ghost letters, and the field read that
         // follows redraws the rest at the new caret.
         if suggestion == nil {
             overlay.hide()
             bindKeys([])
         }
-        insert(chunk, into: snapshot, kind: .word)
-        accepted(into: snapshot)
+        insert(insertion, into: snapshot, kind: .word)
+        accepted(predicting: predicted)
         watchForInsertEcho()
     }
 
     /// An accept counts as typing, so a suggestion follows it however long the user read first. The engine
     /// starts on the text the accept produces before the field reports it, and the field is read once the
     /// insertion is posted, for apps that report it late or not at all.
-    private func accepted(into snapshot: FieldSnapshot) {
+    private func accepted(predicting predicted: FieldSnapshot) {
         lastTyping = .now
         scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
         guard suggestion == nil || !power.prefersEconomy else { return }
-        var predicted = snapshot
-        predicted.textBefore += typedSinceRead
         requestCompletion(for: predicted)
+    }
+
+    /// Some apps (Chrome) drop a paste while an input method still composes the last syllable or word. Selecting
+    /// that character commits it, and the insertion then replaces it.
+    private func committingComposition(
+        _ insertion: (text: String, replacing: Int), in snapshot: FieldSnapshot, after textBefore: String
+    ) -> (text: String, replacing: Int) {
+        guard insertion.replacing == 0, snapshot.kind != .terminal, typedSinceRead.isEmpty,
+              InputSource.current == .inlineInputMethod, let last = textBefore.last, last.isLetter
+        else { return insertion }
+        return (String(last) + insertion.text, 1)
+    }
+
+    /// The field text an accept produces. Typed text only ever extends the field, so a replacing accept leaves
+    /// the next read to show the field.
+    private func followInsertion(_ insertion: (text: String, replacing: Int), into snapshot: FieldSnapshot) -> FieldSnapshot {
+        var predicted = snapshot
+        if insertion.replacing == 0 {
+            typedSinceRead += insertion.text
+            predicted.textBefore += typedSinceRead
+        } else {
+            typedSinceRead = ""
+            editedSinceRead = true
+            predicted.textBefore = String(snapshot.textBefore.dropLast(insertion.replacing)) + insertion.text
+        }
+        return predicted
     }
 
     /// The rest of the suggestion shows again when the field reports the inserted word. If a last read
@@ -1074,10 +1166,11 @@ final class CompletionCoordinator {
             return
         }
         noteUsed(current, in: snapshot)
-        typedSinceRead += current.text
+        let insertion = committingComposition(current.insertion(of: current.text), in: snapshot, after: current.anchor)
+        let predicted = followInsertion(insertion, into: snapshot)
         hideSuggestion()
-        insert(current.text, into: snapshot, kind: current.kind == .draft ? .draft : .full)
-        accepted(into: snapshot)
+        insert(insertion, into: snapshot, kind: current.kind == .draft ? .draft : .full)
+        accepted(predicting: predicted)
     }
 
     private func dismiss() {
@@ -1101,11 +1194,24 @@ final class CompletionCoordinator {
         TextInserter.postTab(to: pid)
     }
 
-    private func insert(_ text: String, into snapshot: FieldSnapshot, kind: AcceptanceEvent.Kind) {
+    private func insert(_ insertion: (text: String, replacing: Int), into snapshot: FieldSnapshot, kind: AcceptanceEvent.Kind) {
+        let text = insertion.text
         let mode: InsertionMode = text.contains(where: \.isNewline) ? .paste : rule(for: snapshot).insertionMode ?? .standard
         let pid = snapshot.app.pid
-        enqueueInsertion { await TextInserter.insert(text, into: pid, mode: mode) }
-        recorder.inserted(text, into: snapshot.id, after: snapshot.textBefore)
+        let terminal = snapshot.kind == .terminal
+        let composes = terminal && InputSource.current == .inlineInputMethod && snapshot.textBefore.last?.isLetter == true
+        enqueueInsertion {
+            if terminal {
+                // A terminal pastes before the syllable or word still being composed, and its cursor moves on
+                // Shift-Left instead of selecting.
+                if composes { await TextInserter.commitComposition(in: pid) }
+                await TextInserter.deleteBackward(count: insertion.replacing, in: pid)
+            } else {
+                await TextInserter.selectBackward(count: insertion.replacing, in: pid)
+            }
+            await TextInserter.insert(text, into: pid, mode: mode)
+        }
+        recorder.inserted(text, into: snapshot.id, after: String(snapshot.textBefore.dropLast(insertion.replacing)))
         recordAcceptance(of: text, kind: kind, bundleID: snapshot.app.bundleID)
     }
 

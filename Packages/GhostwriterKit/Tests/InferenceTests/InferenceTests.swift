@@ -51,6 +51,9 @@ import Testing
         ("revenue grew by 15.", .ambiguous),
         ("for example, e.g.", .ambiguous),
         ("ask Dr.", .ambiguous),
+        ("signed by J.", .ambiguous),
+        ("공유합니다.", .definite),
+        ("다.", .definite),
         ("wait...", .definite),
         ("no ending here", .none),
     ])

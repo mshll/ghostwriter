@@ -2,14 +2,54 @@ import AppKit
 import Carbon.HIToolbox
 
 public enum InputSource {
+    public enum Kind: Equatable, Sendable {
+        case keyboardLayout
+        /// Changes the last syllable or word in place (Korean, Vietnamese) instead of showing text to convert.
+        case inlineInputMethod
+        /// Shows text, often in another script, that it converts before committing it (Japanese, Chinese).
+        case inputMethod
+    }
+
+    @MainActor
+    public static var current: Kind {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return .keyboardLayout }
+        return withExtendedLifetime(source) {
+            guard let type = property(kTISPropertyInputSourceType, of: source) as? String,
+                  type != kTISTypeKeyboardLayout as String
+            else { return .keyboardLayout }
+            let languages = property(kTISPropertyInputSourceLanguages, of: source) as? [String] ?? []
+            let asciiCapable = (property(kTISPropertyInputSourceIsASCIICapable, of: source) as? Bool) ?? false
+            return kind(languages: languages, asciiCapable: asciiCapable)
+        }
+    }
+
     @MainActor
     public static var isInputMethodActive: Bool {
-        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceType)
-        else { return false }
+        current != .keyboardLayout
+    }
+
+    /// Whether Space and digits commit the composition by picking a candidate, as Apple's Simplified Chinese
+    /// input methods do. Japanese input methods convert on Space and commit only on Return.
+    @MainActor
+    public static var commitsOnSpace: Bool {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return false }
         return withExtendedLifetime(source) {
-            Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String != kTISTypeKeyboardLayout as String
+            (property(kTISPropertyInputSourceID, of: source) as? String).map(commitsOnSpace(sourceID:)) ?? false
         }
+    }
+
+    static func commitsOnSpace(sourceID: String) -> Bool {
+        sourceID.hasPrefix("com.apple.inputmethod.SCIM")
+    }
+
+    /// An ASCII-capable mode of a converting input method (Japanese Roman) types letters as they are.
+    static func kind(languages: [String], asciiCapable: Bool) -> Kind {
+        if ["ko", "vi"].contains(languages.first) { return .inlineInputMethod }
+        return asciiCapable ? .keyboardLayout : .inputMethod
+    }
+
+    private static func property(_ key: CFString, of source: TISInputSource) -> AnyObject? {
+        TISGetInputSourceProperty(source, key).map { Unmanaged<AnyObject>.fromOpaque($0).takeUnretainedValue() }
     }
 }
 
