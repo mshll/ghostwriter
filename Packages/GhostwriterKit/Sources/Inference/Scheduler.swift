@@ -261,7 +261,14 @@ final class Scheduler {
         let anchor = TextRules.splitTrailingSpaces(request.prompt).prompt.utf8.count - search.prompt.body.count
         guard anchor >= 0 else { return .unrelated }
         guard full.count > current.count else { return .same }
-        return .extended(appended: Array(full[current.count...]), anchor: anchor)
+        let appended = Array(full[current.count...])
+        // Beams that ran on past a sentence the user just finished are few and seldom good. A new search also
+        // weighs stopping there.
+        if appended.contains(where: { ![0x20, 0x09, 0x0A, 0x0D].contains($0) }),
+           TextRules.sentenceEnd(of: TextRules.trimmingTrailingWhitespace(request.prompt + request.partialWord)) == .definite {
+            return .unrelated
+        }
+        return .extended(appended: appended, anchor: anchor)
     }
 
     private static func compatible(_ a: CompletionRequest, _ b: CompletionRequest) -> Bool {

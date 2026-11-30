@@ -66,7 +66,7 @@ When the text before the caret is longer than its budget (350 tokens), its start
 
 **Units.** The engine works in small units: one chunk of prompt (128 tokens) or one beam step (one batched decode for all live beams). Requests go into a mailbox that holds only the newest one. Between units, the engine takes the newest request. A key press therefore reaches the engine within one unit, about 20 to 40 ms, and no decode is stopped half done.
 
-**Following your typing.** When the new text is the old text plus the characters you typed, the engine does not start again. It drops the beams that do not start with the typed characters and continues the others. Suggestions that still fit show at once, with no decode. Any other change (a deletion, a caret move, another field) starts a new search; the cached prompt is kept up to the first change.
+**Following your typing.** When the new text is the old text plus the characters you typed, the engine does not start again. It drops the beams that do not start with the typed characters and continues the others. Suggestions that still fit show at once, with no decode. Any other change (a deletion, a caret move, another field) starts a new search; the cached prompt is kept up to the first change. So does typed text that ends a sentence: the few beams that ran on past it seldom make a good next sentence, and a new search can also find that nothing should follow.
 
 **Parked beams.** A beam that reaches the word limit is parked with its cache entry. When you accept or type a word of it, the beam continues from where it stopped.
 

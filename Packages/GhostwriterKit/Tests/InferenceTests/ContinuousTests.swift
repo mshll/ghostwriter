@@ -46,6 +46,14 @@ import Testing
         #expect(reused.candidates.map(\.text) == ["azy dog.", "azy dog and then"])
     }
 
+    /// Beams that ran on past the end of the sentence the user just finished are few and seldom good.
+    @Test func typingTheEndOfASentenceStartsANewSearch() async throws {
+        let toy = await ToyEngine.make()
+        _ = await toy.settle(.toy("i saw the l"))
+        let result = try final(await toy.settle(.toy("i saw the lazy dog.")))
+        #expect(!result.reused)
+    }
+
     @Test func divergentTextStartsANewSearch() async throws {
         let toy = await ToyEngine.make()
         _ = await toy.settle(.toy("i saw the"))

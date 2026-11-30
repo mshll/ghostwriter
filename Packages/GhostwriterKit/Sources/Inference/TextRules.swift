@@ -64,7 +64,10 @@ enum TextRules {
         if previous == "." { return .definite }
         if previous.isNumber { return .ambiguous }
         let word = beforePeriod.reversed().prefix { $0.isLetter }
-        if word.count == 1 || abbreviations.contains(String(word.reversed()).lowercased()) { return .ambiguous }
+        // A single cased letter is an initial (J.); one Korean syllable is a word (다.).
+        if word.count == 1 && word.first?.isCased == true || abbreviations.contains(String(word.reversed()).lowercased()) {
+            return .ambiguous
+        }
         return .definite
     }
 
