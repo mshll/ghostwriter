@@ -283,6 +283,7 @@ struct FieldReader {
         let fieldFrame = CGRect(
             x: draftStart.minX, y: draftStart.minY, width: right - draftStart.minX, height: caret.maxY - draftStart.minY
         )
+        let cellWidth = try cellBounds(element, NSRange(location: start + prompt.leadCell, length: 1))?.width
 
         return .field(FieldSnapshot(
             id: FieldID(pid: app.identity.pid, elementHash: element.cfHash),
@@ -295,7 +296,8 @@ struct FieldReader {
             kind: .terminal,
             direction: FieldClassifier.direction(before: prompt.textBefore, after: prompt.textAfter),
             windowTitle: context.windowTitle,
-            transcript: prompt.transcript
+            transcript: prompt.transcript,
+            cellWidth: cellWidth
         ))
     }
 

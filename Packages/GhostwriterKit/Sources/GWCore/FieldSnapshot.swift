@@ -76,6 +76,8 @@ public struct FieldSnapshot: Sendable, Hashable {
     public var language: String?
     /// Text the app shows above the field, read along with it: a terminal coding agent's output above its input box.
     public var transcript: String?
+    /// The width of one column of a terminal's character grid.
+    public var cellWidth: CGFloat?
 
     public init(
         id: FieldID,
@@ -94,7 +96,8 @@ public struct FieldSnapshot: Sendable, Hashable {
         language: String? = nil,
         transcript: String? = nil,
         caretIsEstimated: Bool = false,
-        visibleTextEnd: CGFloat? = nil
+        visibleTextEnd: CGFloat? = nil,
+        cellWidth: CGFloat? = nil
     ) {
         self.id = id
         self.app = app
@@ -113,6 +116,7 @@ public struct FieldSnapshot: Sendable, Hashable {
         self.transcript = transcript
         self.caretIsEstimated = caretIsEstimated
         self.visibleTextEnd = visibleTextEnd
+        self.cellWidth = cellWidth
     }
 
     public var isMidLine: Bool {

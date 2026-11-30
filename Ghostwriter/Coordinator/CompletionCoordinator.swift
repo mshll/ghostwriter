@@ -401,22 +401,30 @@ final class CompletionCoordinator {
     }
 
     /// A terminal shows no spaces after the last character, so spaces typed at the end of a draft are added back
-    /// while the terminal still shows the same text.
+    /// while the terminal still shows the same text, and the caret moves on one cell for each.
     private func withTypedSpaces(_ read: FieldSnapshot) -> FieldSnapshot {
         var snapshot = read
+        snapshot.textBefore += typedSpaces(after: read)
+        if let width = read.cellWidth {
+            snapshot.caretRect.origin.x += CGFloat(snapshot.textBefore.count - read.textBefore.count) * width
+        }
+        return snapshot
+    }
+
+    private func typedSpaces(after read: FieldSnapshot) -> String {
+        var spaces = ""
         if let terminalSpaces, terminalSpaces.visible == read.textBefore {
-            snapshot.textBefore += terminalSpaces.spaces
+            spaces = terminalSpaces.spaces
         } else {
             terminalSpaces = nil
         }
         guard !editedSinceRead, let field, field.id == read.id,
-              let appended = TextContinuation.appended(from: field.textBefore, to: snapshot.textBefore),
-              typedSinceRead.hasPrefix(appended) else { return snapshot }
+              let appended = TextContinuation.appended(from: field.textBefore, to: read.textBefore + spaces),
+              typedSinceRead.hasPrefix(appended) else { return spaces }
         let rest = typedSinceRead.dropFirst(appended.count)
-        guard !rest.isEmpty, rest.allSatisfy({ $0 == " " }) else { return snapshot }
-        terminalSpaces = (read.textBefore, (terminalSpaces?.spaces ?? "") + rest)
-        snapshot.textBefore += rest
-        return snapshot
+        guard !rest.isEmpty, rest.allSatisfy({ $0 == " " }) else { return spaces }
+        terminalSpaces = (read.textBefore, spaces + rest)
+        return spaces + rest
     }
 
     /// Terminals report no text changes, and their text follows a keystroke a few frames late.

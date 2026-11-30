@@ -37,6 +37,18 @@ import Testing
         #expect(prompt.draftStart == cursor)
     }
 
+    @Test func leadCellIsTheSpaceBeforeTheDraft() throws {
+        let screen = Self.screen(["❯ Refactor the settings pane "])
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: Self.belowBox(screen)))
+        #expect(prompt.leadCell == Self.offset(of: "Refactor", in: screen) - 1)
+    }
+
+    @Test func leadCellOfAnEmptyPromptIsTheGlyph() throws {
+        let screen = Self.screen(["❯"])
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: nil))
+        #expect(prompt.leadCell == Self.offset(of: "❯", in: screen))
+    }
+
     @Test func noBreakSpaceAfterThePromptGlyph() throws {
         let screen = Self.screen(["❯\u{00A0}Fix the failing test in the parser"])
         let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: nil))
