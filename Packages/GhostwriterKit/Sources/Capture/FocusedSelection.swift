@@ -24,15 +24,40 @@ public enum FocusedSelection {
 
     /// Waits until the app reports an empty selection at `offset`; false when it has not within `timeout`.
     public static func waitForCaret(at offset: Int, in pid: pid_t, timeout: Duration = .seconds(1)) async -> Bool {
+        await wait(timeout: timeout) { range(in: pid) == offset..<offset }
+    }
+
+    /// Waits until the selected text is `text`, or the app does not say what it is; false when it says something
+    /// else at `timeout`.
+    public static func waitForSelectedText(_ text: String, in pid: pid_t, timeout: Duration = .milliseconds(300)) async -> Bool {
+        await wait(timeout: timeout) {
+            guard let selected = selectedText(in: pid), !selected.isEmpty else { return true }
+            return selected == text
+        }
+    }
+
+    private static func wait(timeout: Duration, until isDone: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while true {
-            if range(in: pid) == offset..<offset { return true }
+            if isDone() { return true }
             guard ContinuousClock.now < deadline else { return false }
             do {
                 try await Task.sleep(for: .milliseconds(5))
             } catch {
-                return range(in: pid) == offset..<offset
+                return isDone()
             }
+        }
+    }
+
+    /// The field's text in `range`; nil when the app does not say.
+    public static func text(in range: Range<Int>, of pid: pid_t) -> String? {
+        guard let field = focusedField(in: pid),
+              let parameter = AXDecode.rangeValue(CFRange(location: range.lowerBound, length: range.count)) else { return nil }
+        do {
+            return AXDecode.string(try field.parameterized(kAXStringForRangeParameterizedAttribute, parameter))
+        } catch {
+            log.debug("Reading the text in a range failed: \(error.code.rawValue)")
+            return nil
         }
     }
 

@@ -55,9 +55,3 @@ public enum AccessibilityPermission {
 public enum SecureInput {
     public static var isEnabled: Bool { IsSecureEventInputEnabled() }
 }
-
-/// How much text a read takes on each side of the caret when the field holds more than it reads whole, in UTF-16 units.
-public enum FieldWindow {
-    public static let before = FieldReader.beforeWindow
-    public static let after = FieldReader.afterWindow
-}

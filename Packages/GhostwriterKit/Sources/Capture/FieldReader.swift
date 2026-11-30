@@ -227,7 +227,7 @@ struct FieldReader {
             style.fontName = try matchedFont(context, text: text, size: size, style: style)
         }
 
-        return .field(FieldSnapshot(
+        var snapshot = FieldSnapshot(
             id: FieldID(pid: app.identity.pid, elementHash: element.cfHash),
             app: app.identity,
             textBefore: text.before,
@@ -245,7 +245,10 @@ struct FieldReader {
             caretIsEstimated: caret.source == .estimate,
             visibleTextEnd: visibleTextEnd,
             composingLength: AXDecode.range(attributes[AXName.markedRange]).map(\.length)
-        ))
+        )
+        snapshot.textBeforeIsCut = text.beforeIsCut
+        snapshot.textAfterIsCut = text.afterIsCut
+        return .field(snapshot)
     }
 
     /// Reads the end of the terminal's text, where an agent draws its input box. The caret rect comes from the

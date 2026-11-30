@@ -24,7 +24,12 @@ final class CompletionCoordinator {
     private static let contextReloadAge: Duration = .seconds(10)
     private static let biasStrengths: [Double] = [0, 0.5, 1, 1.5, 2, 3]
     private static let exampleLimits = [0, 1, 2, 2, 3, 4]
-    private static let proofreadLimit = 3000
+    private static let proofreadSelectionLimit = 3000
+    /// Apple's model takes about 5.5 ms per character (`gw-eval --proofread --latency-only`), so the text around
+    /// the caret is kept to about 3 s of it.
+    private static let proofreadAroundCaretLimit = 600
+    /// Web apps read the pasteboard well after Command-V, so the next paste waits.
+    private static let pasteSettle: Duration = .milliseconds(150)
     /// From `gw-eval --proofread`: the least margin, in nats, at which the suggestion model keeps an edit.
     private static let proposedEditMargin = 3.0
     private static let spellingEditMargin = 3.0
@@ -1657,6 +1662,10 @@ final class CompletionCoordinator {
     // MARK: Proofreading
 
     private func modifiersChanged(_ change: ModifierChange) {
+        guard !SecureInput.isEnabled else {
+            proofreadTap.interrupt()
+            return
+        }
         proofreadTap.key = preferences.proofreadEnabled && preferences.proofreadsOnTap ? preferences.proofreadTapKey : nil
         if proofreadTap.handle(change) { proofread() }
     }
@@ -1687,14 +1696,14 @@ final class CompletionCoordinator {
         cancelGeneration()
         if let undo {
             guard await keysReleased(in: snapshot) else { return }
-            perform(undo.steps, on: undo.text, caret: undo.caret, in: snapshot)
+            guard await perform(undo.steps, on: undo.text, caret: undo.caret, collapsingSelection: false, in: snapshot) else { return }
             showNotice("↩ Restored", in: snapshot)
             return
         }
         guard let scope = CorrectionScope.resolve(
             textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText,
-            limit: Self.proofreadLimit, cutBefore: snapshot.textBefore.utf16.count >= FieldWindow.before,
-            cutAfter: snapshot.textAfter.utf16.count >= FieldWindow.after
+            limit: snapshot.selectedText.isEmpty ? Self.proofreadAroundCaretLimit : Self.proofreadSelectionLimit, cutBefore: snapshot.textBeforeIsCut,
+            cutAfter: snapshot.textAfterIsCut
         ) else {
             showNotice("Too long to proofread. Select a shorter part.", in: snapshot)
             return
@@ -1746,15 +1755,14 @@ final class CompletionCoordinator {
         }
         guard await keysReleased(in: latest) else { return }
         let correction = Correction(scope: scope, edits: outcome.edits)
-        if scope.isSelection {
-            let pid = latest.app.pid
-            enqueueInsertion { await TextInserter.moveCaret(by: 1, in: pid) }
-        }
-        perform(EditPlan.steps(for: outcome.edits, caret: scope.caret), on: scope.text, caret: scope.caret, in: latest)
+        let applied = await perform(
+            EditPlan.steps(for: outcome.edits, caret: scope.caret), on: scope.text, caret: scope.caret,
+            collapsingSelection: scope.isSelection, in: latest
+        )
+        guard applied else { return }
         record(correction, in: latest)
         lastProofread = (latest.id, correction)
         recordAcceptance(of: outcome.edits.map(\.replacement).joined(separator: " "), kind: .typo, bundleID: latest.app.bundleID)
-        await insertion?.value
         let after = await tracker.snapshot() ?? latest
         showNotice(Self.summary(of: outcome.edits), detail: proofreadUndoHint, in: after)
     }
@@ -1796,21 +1804,43 @@ final class CompletionCoordinator {
         )
     }
 
-    /// Moves and selects through Accessibility where the app reports the selection back as set, since arrow keys
-    /// take a few milliseconds per character; otherwise with arrow keys, except in right-to-left text, where they
-    /// move visually. Typed text and Accessibility travel separately, so each change must reach the caret before
-    /// the next selection. Before each replacement the selection must hold the expected word, or the rest is left
-    /// undone. In a terminal Shift-Left moves the cursor instead of selecting, so the word is deleted instead.
-    private func perform(_ steps: [EditStep], on text: String, caret: Int, in snapshot: FieldSnapshot) {
+    /// Moves and selects through Accessibility where the app reports the field's text at the same offsets and the
+    /// selection back as set, since arrow keys take a few milliseconds per character; otherwise with arrow keys,
+    /// except in right-to-left text, where they move visually. Typed text and Accessibility travel separately, so
+    /// each change must reach the caret before the next selection, and a paste must be read before the next one.
+    /// Before each replacement the selection must hold the expected word, or the rest is left undone. In a
+    /// terminal Shift-Left moves the cursor instead of selecting, so the word is deleted instead. A selection
+    /// collapses to its end first, where the plan's caret starts. False when it stopped.
+    private func perform(
+        _ steps: [EditStep], on text: String, caret: Int, collapsingSelection: Bool, in snapshot: FieldSnapshot
+    ) async -> Bool {
         let pid = snapshot.app.pid
         let mode = rule(for: snapshot).insertionMode ?? .standard
         let isTerminal = snapshot.kind == .terminal
         let arrowsAreSafe = snapshot.direction != .rightToLeft && !Self.hasRightToLeftLetters(text)
         let placed = EditPlayback.place(steps, in: text, caret: caret)
         let caretUTF16 = EditPlayback.utf16Offset(caret, in: text)
+        let textUTF16 = text.utf16.count
+        var completed = false
         enqueueInsertion { [weak self] in
             var position = caretUTF16
-            var base = isTerminal ? nil : FocusedSelection.range(in: pid).flatMap { $0.isEmpty ? $0.lowerBound - position : nil }
+            var selection = isTerminal ? nil : FocusedSelection.range(in: pid)
+            if collapsingSelection {
+                if let range = selection, !range.isEmpty, FocusedSelection.select(range.upperBound..<range.upperBound, in: pid) {
+                    selection = range.upperBound..<range.upperBound
+                } else if arrowsAreSafe {
+                    await TextInserter.moveCaret(by: 1, in: pid)
+                    selection = isTerminal ? nil : FocusedSelection.range(in: pid)
+                } else {
+                    self?.stopEditing("right-to-left text in an app that does not let its selection be set")
+                    return
+                }
+            }
+            var base = selection.flatMap { range -> Int? in
+                let start = range.lowerBound - position
+                guard range.isEmpty, start >= 0, FocusedSelection.text(in: start..<(start + textUTF16), of: pid) == text else { return nil }
+                return start
+            }
             guard base != nil || arrowsAreSafe else {
                 self?.stopEditing("right-to-left text in an app that does not let its selection be set")
                 return
@@ -1824,9 +1854,17 @@ final class CompletionCoordinator {
                 guard arrowsAreSafe else { return nil }
                 return FocusedSelection.range(in: pid) == (start + position)..<(start + position) ? false : nil
             }
-            func settle(at caret: Int) async -> Bool {
+            func settle(at caret: Int, pasted: Bool) async -> Bool {
                 defer { position = caret }
-                guard let start = base else { return true }
+                guard let start = base else {
+                    guard pasted else { return true }
+                    do {
+                        try await Task.sleep(for: Self.pasteSettle)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
                 return await FocusedSelection.waitForCaret(at: start + caret, in: pid)
             }
             for step in placed {
@@ -1847,31 +1885,37 @@ final class CompletionCoordinator {
                         return
                     }
                     if !selected { await TextInserter.selectBackward(count: count, in: pid) }
-                    if let text = FocusedSelection.selectedText(in: pid), !text.isEmpty, text != expected {
+                    guard await FocusedSelection.waitForSelectedText(expected, in: pid) else {
                         self?.stopEditing("the selection did not hold the word")
                         return
                     }
                 case .insert(let replacement, let caret):
-                    await TextInserter.insert(replacement, into: pid, mode: replacement.contains(where: \.isNewline) ? .paste : mode)
+                    let pastes = replacement.contains(where: \.isNewline) || mode == .paste
+                    await TextInserter.insert(replacement, into: pid, mode: pastes ? .paste : mode)
                     deleted = false
-                    guard await settle(at: caret) else {
+                    guard await settle(at: caret, pasted: pastes || base == nil) else {
                         self?.stopEditing("the typed text did not arrive")
                         return
                     }
                 case .deleteBackward(let caret):
                     if !deleted { await TextInserter.deleteBackward(count: 1, in: pid) }
                     deleted = false
-                    guard await settle(at: caret) else {
+                    guard await settle(at: caret, pasted: false) else {
                         self?.stopEditing("the deletion did not arrive")
                         return
                     }
                 }
             }
+            completed = true
         }
+        await insertion?.value
+        return completed
     }
 
     private static func hasRightToLeftLetters(_ text: String) -> Bool {
-        text.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFEFF).contains($0.value) }
+        text.unicodeScalars.contains {
+            (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFDFF).contains($0.value) || (0xFE70...0xFEFF).contains($0.value)
+        }
     }
 
     private func stopEditing(_ reason: String) {
