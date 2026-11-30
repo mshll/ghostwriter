@@ -405,7 +405,7 @@ func runMonitor(_ options: Options) async {
         keys.value += 1
         print("\(key.kind) keyCode=\(key.keyCode) modifiers=0x\(String(key.modifiers, radix: 16)) characters=\"\(escaped(key.characters))\"")
     }
-    monitor.onPointer = { print("pointer") }
+    monitor.onPointer = { isClick in print(isClick ? "click" : "scroll") }
     guard monitor.start() else {
         print("Key tap could not be created (permission missing)")
         finish(1)

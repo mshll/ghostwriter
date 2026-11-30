@@ -15,24 +15,46 @@ struct ActiveSuggestion: Equatable {
     var candidates: [String]
     var kind: Kind
     var isDrawn = false
+    /// What the field's last character becomes in the candidates: an input method may still be composing it.
+    var composing: Character?
 
     var text: String { candidates.first ?? "" }
+
+    /// What an accept of `chunk` puts in the field. The composing character's target takes its place when the
+    /// field shows it differently.
+    func insertion(of chunk: String) -> (text: String, replacing: Int) {
+        guard let composing, composing != anchor.last else { return (chunk, 0) }
+        return (String(composing) + chunk, 1)
+    }
 
     func advanced(to textBefore: String) -> ActiveSuggestion? {
         if case .typos = kind {
             return textBefore == anchor ? self : nil
         }
-        guard let typed = Self.typed(from: anchor, to: textBefore) else { return nil }
-        guard !typed.isEmpty else { return self }
-        let remaining = candidates.compactMap { candidate -> String? in
-            let key = ShownSuggestion.normalized(candidate)
-            guard key.hasPrefix(typed), key.count > typed.count else { return nil }
-            return String(candidate.dropFirst(typed.count))
+        guard textBefore != anchor else { return self }
+        let start = composingTarget.map { _ in String(anchor.dropLast()) } ?? anchor
+        let full = composingTarget.map { target in candidates.map { String(target) + $0 } } ?? candidates
+        guard let typed = Self.typed(from: start, to: textBefore) else { return nil }
+        guard !typed.isEmpty else {
+            return ActiveSuggestion(fieldID: fieldID, anchor: textBefore, candidates: full, kind: kind, isDrawn: isDrawn)
         }
-        guard !remaining.isEmpty else { return nil }
+        let advances = full.compactMap { ShownSuggestion.advance($0, by: typed) }
+        guard let first = advances.first else { return nil }
         return ActiveSuggestion(
-            fieldID: fieldID, anchor: textBefore, candidates: remaining, kind: kind, isDrawn: isDrawn
+            fieldID: fieldID,
+            anchor: textBefore,
+            candidates: advances.filter { $0.composing == first.composing }.map(\.rest),
+            kind: kind,
+            isDrawn: isDrawn,
+            composing: first.composing
         )
+    }
+
+    /// A suggestion asked for text that ends in a syllable can follow the input method changing that syllable.
+    private var composingTarget: Character? {
+        if let composing { return composing }
+        guard let last = anchor.last, Hangul.isComposable(last) else { return nil }
+        return last
     }
 
     /// Normalization maps each character to one character, so when the raw text extends the anchor only the
@@ -48,9 +70,10 @@ struct ActiveSuggestion: Equatable {
 
     func merged(with newer: ActiveSuggestion) -> ActiveSuggestion {
         guard newer.anchor == anchor, newer.kind == kind else { return newer }
+        guard newer.composingTarget == composingTarget else { return isDrawn ? self : newer }
         let candidates = ShownSuggestion.merge(shown: self.candidates, drawn: isDrawn, update: newer.candidates)
         return ActiveSuggestion(
-            fieldID: fieldID, anchor: anchor, candidates: candidates, kind: kind, isDrawn: isDrawn
+            fieldID: fieldID, anchor: anchor, candidates: candidates, kind: kind, isDrawn: isDrawn, composing: composing
         )
     }
 }

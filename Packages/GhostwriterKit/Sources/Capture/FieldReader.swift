@@ -195,6 +195,7 @@ struct FieldReader {
         let element = context.element
         let attributes = try element.values([
             kAXSelectedTextRangeAttribute, kAXNumberOfCharactersAttribute, kAXPositionAttribute, kAXSizeAttribute,
+            AXName.markedRange,
         ])
         let frame = Self.frame(attributes)
         let count = AXDecode.int(attributes[kAXNumberOfCharactersAttribute])
@@ -242,7 +243,8 @@ struct FieldReader {
             url: context.url,
             language: context.language,
             caretIsEstimated: caret.source == .estimate,
-            visibleTextEnd: visibleTextEnd
+            visibleTextEnd: visibleTextEnd,
+            composingLength: AXDecode.range(attributes[AXName.markedRange]).map(\.length)
         ))
     }
 
