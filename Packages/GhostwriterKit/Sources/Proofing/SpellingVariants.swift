@@ -24,17 +24,11 @@ public enum SpellingVariants {
         in text: String, textAfterLimit: Int = EditVerifier.defaultTextAfter, score: EditVerifier.Score
     ) async throws -> [ScoredEdit] {
         let characters = Array(text)
-        var edits: [ScoredEdit] = []
-        for (start, end) in words(in: characters) {
+        let words = Self.words(in: characters).compactMap { start, end in
             let candidates = variants(of: String(characters[start..<end]))
-            guard !candidates.isEmpty else { continue }
-            if let best = try await EditVerifier.best(
-                of: candidates, replacing: start..<end, in: characters, textAfterLimit: textAfterLimit, score: score
-            ) {
-                edits.append(best)
-            }
+            return candidates.isEmpty ? nil : EditVerifier.Candidates(range: start..<end, replacements: candidates)
         }
-        return edits
+        return try await EditVerifier.best(of: words, in: characters, textAfterLimit: textAfterLimit, score: score)
     }
 
     static func isArabicLetter(_ character: Character) -> Bool {

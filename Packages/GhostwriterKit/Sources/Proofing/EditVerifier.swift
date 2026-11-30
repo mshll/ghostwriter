@@ -79,30 +79,49 @@ public struct ScoredEdit: Sendable, Hashable {
 }
 
 extension EditVerifier {
-    /// Scores the word as written and each candidate in its place, each followed by the rest of the sentence;
-    /// nil when no candidate could be scored. A failed score leaves that candidate out.
+    /// A word and the spellings that could replace it.
+    struct Candidates: Sendable {
+        var range: Range<Int>
+        var replacements: [String]
+    }
+
+    /// For each word in order, the candidate the model finds most likely in its place, scored against the word as
+    /// written, each followed by the text up to the end of the sentence or the next word. As in `verify`, an
+    /// earlier pick with a positive margin stays in the text before later words. A word whose written form or
+    /// every candidate failed to score is left out.
     static func best(
-        of candidates: [String], replacing range: Range<Int>, in characters: [Character], textAfterLimit: Int, score: Score
-    ) async throws -> ScoredEdit? {
-        let original = String(characters[range])
-        let before = String(characters[..<range.lowerBound])
-        let after = textAfter(characters, from: range.upperBound, upTo: characters.count, limit: textAfterLimit)
-        func logprob(_ word: String) async throws -> Double? {
+        of words: [Candidates], in characters: [Character], textAfterLimit: Int, score: Score
+    ) async throws -> [ScoredEdit] {
+        var result: [ScoredEdit] = []
+        var context: [TextEdit] = []
+        func logprob(_ before: String, _ continuation: String) async throws -> Double? {
             do {
-                return try await score(before, word + after)
+                return try await score(before, continuation)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 return nil
             }
         }
-        guard let written = try await logprob(original) else { return nil }
-        var best: (word: String, logprob: Double)?
-        for candidate in candidates {
-            guard let value = try await logprob(candidate), value > best?.logprob ?? -.infinity else { continue }
-            best = (candidate, value)
+        for (index, word) in words.enumerated() {
+            try Task.checkCancellation()
+            let range = word.range
+            let original = String(characters[range])
+            let before = TextEdit.apply(context, to: String(characters[..<range.lowerBound]))
+            let next = words.indices.contains(index + 1) ? words[index + 1].range.lowerBound : characters.count
+            let after = textAfter(characters, from: range.upperBound, upTo: max(next, range.upperBound), limit: textAfterLimit)
+            guard let written = try await logprob(before, original + after) else { continue }
+            var best: (word: String, logprob: Double)?
+            for candidate in word.replacements {
+                guard let value = try await logprob(before, candidate + after), value > best?.logprob ?? -.infinity else { continue }
+                best = (candidate, value)
+            }
+            guard let best else { continue }
+            let edit = TextEdit(range: range, original: original, replacement: best.word)
+            let margin = best.logprob - written
+            if margin > 0 { context.append(edit) }
+            result.append(ScoredEdit(edit: edit, margin: margin))
         }
-        guard let best else { return nil }
-        return ScoredEdit(edit: TextEdit(range: range, original: original, replacement: best.word), margin: best.logprob - written)
+        return result
     }
 }

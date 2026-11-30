@@ -122,6 +122,38 @@ import Testing
         }
         #expect(await continuations.seen.prefix(2) == ["teh cat sat on ", "the cat sat on "])
     }
+
+    @Test func scoresALaterWordAfterTheEarlierPickAndBeforeTheNextWord() async throws {
+        let text = Array("teh cat sat on teh mat")
+        let words = [
+            EditVerifier.Candidates(range: 0..<3, replacements: ["the"]),
+            EditVerifier.Candidates(range: 15..<18, replacements: ["the"]),
+        ]
+        let reads = Seen()
+        let edits = try await EditVerifier.best(of: words, in: text, textAfterLimit: 120) { before, continuation in
+            await reads.add(before + "|" + continuation)
+            return continuation.hasPrefix("the") ? -1 : -5
+        }
+        #expect(edits.map(\.margin) == [4, 4])
+        #expect(await reads.seen == [
+            "|teh cat sat on ", "|the cat sat on ", "the cat sat on |teh mat", "the cat sat on |the mat",
+        ])
+    }
+
+    @Test func aPickTheModelDoesNotPreferStaysOutOfTheContext() async throws {
+        let text = Array("teh cat sat on teh mat")
+        let words = [
+            EditVerifier.Candidates(range: 0..<3, replacements: ["tea"]),
+            EditVerifier.Candidates(range: 15..<18, replacements: ["the"]),
+        ]
+        let reads = Seen()
+        let edits = try await EditVerifier.best(of: words, in: text, textAfterLimit: 120) { before, continuation in
+            await reads.add(before)
+            return continuation.hasPrefix("the") ? -1 : continuation.hasPrefix("tea") ? -7 : -5
+        }
+        #expect(edits.map(\.margin) == [-2, 4])
+        #expect(await reads.seen.last == "teh cat sat on ")
+    }
 }
 
 private actor Seen {

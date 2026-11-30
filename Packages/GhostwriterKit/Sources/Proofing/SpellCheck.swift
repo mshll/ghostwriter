@@ -68,16 +68,13 @@ public enum SpellCheck {
         in text: String, language: String?, textAfterLimit: Int = EditVerifier.defaultTextAfter, score: EditVerifier.Score
     ) async throws -> [ScoredEdit] {
         let characters = Array(text)
-        var edits: [ScoredEdit] = []
-        for misspelling in misspellings(in: text, language: language) {
+        let words = misspellings(in: text, language: language).map { misspelling in
             let end = characters.count - misspelling.distanceFromEnd
-            let range = (end - misspelling.word.count)..<end
-            let guesses = Array(misspelling.guesses.prefix(TypoJudge.scoredGuesses))
-            if let best = try await EditVerifier.best(of: guesses, replacing: range, in: characters, textAfterLimit: textAfterLimit, score: score) {
-                edits.append(best)
-            }
+            return EditVerifier.Candidates(
+                range: (end - misspelling.word.count)..<end, replacements: Array(misspelling.guesses.prefix(TypoJudge.scoredGuesses))
+            )
         }
-        return edits
+        return try await EditVerifier.best(of: words, in: characters, textAfterLimit: textAfterLimit, score: score)
     }
 
     struct Token: Equatable {
