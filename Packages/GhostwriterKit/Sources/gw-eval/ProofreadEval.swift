@@ -1,5 +1,6 @@
 import Actions
 import Foundation
+import Proofing
 
 struct ProofreadResult: Encodable {
     var id: String

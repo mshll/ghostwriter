@@ -1,5 +1,5 @@
 import Testing
-@testable import Actions
+@testable import Proofing
 
 @Suite struct ProofreadEdits {
     @Test func replacesFromTheFirstChangeToTheCaret() {
