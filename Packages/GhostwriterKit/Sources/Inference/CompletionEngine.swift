@@ -255,6 +255,18 @@ public actor CompletionEngine {
         return try session.score(prompt: prompt, continuation: continuation, abort: abort)
     }
 
+    /// The greedy continuation of `prompt` to the end of its line, decoded faster when it mostly copies `draft`.
+    public nonisolated func rewrite(prompt: String, draft: String, maxTokens: Int, lookahead: Int = 32) async throws -> Rewrite {
+        try await rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens, lookahead: lookahead, ticket: abort.ticket)
+    }
+
+    private func rewrite(prompt: String, draft: String, maxTokens: Int, lookahead: Int, ticket: Int) throws -> Rewrite {
+        guard let session else { throw InferenceError.notLoaded }
+        scheduler?.reset()
+        abort.begin(ticket)
+        return try session.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens, lookahead: lookahead, abort: abort)
+    }
+
     /// Decodes `prompt`, then times decodes of 1 through `maxTokens` tokens after it; for measuring the GPU cost curve.
     public func decodeTimings(prompt: String, maxTokens: Int, repeats: Int, shapes: [DecodeShape]) throws -> [DecodeTiming] {
         guard let session else { throw InferenceError.notLoaded }
