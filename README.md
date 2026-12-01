@@ -126,7 +126,7 @@ Some apps handle typed text in an unusual way. In Settings > Apps, set "Insert t
 <details>
 <summary><strong>Does it use Apple Intelligence?</strong></summary>
 
-For the actions on selected text, the `{ai: …}` snippet placeholder, and the grammar part of proofreading. Autocomplete and typo fixes use Ghostwriter's own model, because it is faster and more accurate for these tasks, and that model also checks every edit Apple's model proposes before it is made. If Apple Intelligence is off or unavailable, the actions are hidden and proofreading fixes spelling only.
+For the actions on selected text, the `{ai: …}` snippet placeholder, and the grammar part of proofreading in languages other than English, French, German, Spanish and Arabic. Autocomplete and typo fixes use Ghostwriter's own model, because it is faster and more accurate for these tasks. Proofreading in those five languages uses it too, because it fixed more mistakes in testing, and that model checks every proposed edit before it is made. If Apple Intelligence is off or unavailable, the actions are hidden and proofreading in other languages fixes spelling only.
 </details>
 
 <details>
