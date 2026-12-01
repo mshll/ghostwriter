@@ -46,4 +46,18 @@ import Testing
         #expect(try await proofreader.correct("dont know why.", rewrite: capitalized) == "Don't know why.")
         #expect(try await proofreader.correct("i'm sure.", continuesSentence: true, rewrite: capitalized) == "I'm sure.")
     }
+
+    @Test func aLongLineIsRewrittenAFewSentencesAtATime() async throws {
+        let sentence = String(repeating: "We met on monday to talk. ", count: 6)  // 156 characters
+        let line = sentence + sentence + sentence + "Bye"
+        let drafts = Mutex<[String]>([])
+        let corrected = try await #require(ExampleProofreader(language: "en")).correct(line) { _, draft, _ in
+            drafts.withLock { $0.append(draft) }
+            return draft.replacingOccurrences(of: "monday", with: "Monday")
+        }
+        #expect(corrected == line.replacingOccurrences(of: "monday", with: "Monday"))
+        let made = drafts.withLock { $0 }
+        #expect(made.count > 1)
+        #expect(made.allSatisfy { $0.count <= ExampleProofreader.chunkLimit + 1 })
+    }
 }

@@ -1,7 +1,8 @@
 import Foundation
+import NaturalLanguage
 
 /// Corrects text with the suggestion model: a plain-text prompt of worked examples in the text's language, then
-/// the text one line at a time, which the model writes out again with its mistakes fixed.
+/// the text a few sentences at a time, which the model writes out again with its mistakes fixed.
 public struct ExampleProofreader: Sendable {
     /// The model's greedy continuation of `prompt` to the end of its line, given that it mostly copies `draft`.
     public typealias Rewrite = @Sendable (_ prompt: String, _ draft: String, _ maxTokens: Int) async throws -> String
@@ -19,13 +20,17 @@ public struct ExampleProofreader: Sendable {
         let prefix = Self.prefix(language: language)
         var lines: [String] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-            let core = line.trimmingCharacters(in: .whitespaces)
-            guard core.contains(where: \.isLetter) else {
-                lines.append(line)
-                continue
+            var corrected = ""
+            for chunk in Self.chunks(of: line).map(String.init) {
+                let core = chunk.trimmingCharacters(in: .whitespaces)
+                guard core.contains(where: \.isLetter) else {
+                    corrected += chunk
+                    continue
+                }
+                let output = try await rewrite(prefix + "Text: \(core)\nFixed:", " " + core, core.count + 32)
+                corrected += Self.keepsCorrecting(core, output: output) ? Proofread(original: chunk, modelOutput: output).corrected : chunk
             }
-            let output = try await rewrite(prefix + "Text: \(core)\nFixed:", " " + core, core.count + 32)
-            lines.append(Self.keepsCorrecting(core, output: output) ? Proofread(original: line, modelOutput: output).corrected : line)
+            lines.append(corrected)
         }
         let corrected = lines.joined(separator: "\n")
         return continuesSentence ? Self.keepingFirstLetterCase(of: text, in: corrected) : corrected
@@ -37,6 +42,29 @@ public struct ExampleProofreader: Sendable {
               let index = corrected.firstIndex(where: \.isLetter), corrected[index].isUppercase,
               corrected[index...].prefix(while: \.isLetter) != "I" else { return corrected }
         return corrected.replacingCharacters(in: index...index, with: corrected[index].lowercased())
+    }
+
+    /// Past about 700 characters on one line the model stopped copying it (`gw-eval --proofread --base`).
+    static let chunkLimit = 400
+
+    /// The line's sentences in runs of up to `chunkLimit` characters, or one longer sentence; together they are the line.
+    static func chunks(of line: String) -> [Substring] {
+        guard line.count > chunkLimit else { return [line[...]] }
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = line
+        var chunks: [Substring] = []
+        var start = line.startIndex
+        var end = start
+        tokenizer.enumerateTokens(in: line.startIndex..<line.endIndex) { range, _ in
+            if end > start, line.distance(from: start, to: range.upperBound) > chunkLimit {
+                chunks.append(line[start..<end])
+                start = end
+            }
+            end = max(end, range.upperBound)
+            return true
+        }
+        chunks.append(line[start...])
+        return chunks
     }
 
     /// An empty output, or one that changes more than a fifth of the line, has cut, translated or rewritten it.
