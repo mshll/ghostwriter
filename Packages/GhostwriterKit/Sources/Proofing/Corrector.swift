@@ -43,20 +43,24 @@ public struct Corrector {
         self.textAfterLimit = textAfterLimit
     }
 
+    /// Set `proposesFirst` when `propose` runs on the same model as `score`.
     /// Without `score`, the writing model's edits stand unchecked unless they rewrite much of the text, and the
     /// spell checker proposes nothing. No edit changes a word in `ignoredWords` (lowercased). The spell checker
     /// alone leaves words `isKnownWord` says the person writes often, but its fix still counts as agreement when
     /// the writing model proposes the same one.
     public func corrections(
         in text: String, language: String?, propose: Propose?, score: EditVerifier.Score?,
-        ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }
+        ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }, proposesFirst: Bool = false
     ) async throws -> Outcome {
-        async let proposal = Self.proposal(for: text, propose: propose, unchecked: score == nil)
+        // A proposer that runs on the scoring model goes first: interleaved, each would evict the other's prompt.
+        let early = proposesFirst ? try await Self.proposal(for: text, propose: propose, unchecked: score == nil) : nil
+        async let late = proposesFirst ? ([], nil) : Self.proposal(for: text, propose: propose, unchecked: score == nil)
         func allowed(_ edits: [TextEdit]) -> [TextEdit] {
             edits.filter { edit in !Self.words(in: edit.original).contains { ignoredWords.contains($0) } }
         }
         guard let score else {
-            let (edits, error) = try await proposal
+            let fromLate = try await late
+            let (edits, error) = early ?? fromLate
             return Outcome(edits: allowed(edits), proposerError: error)
         }
         var counts = Counts()
@@ -72,8 +76,9 @@ public struct Corrector {
             }
         }
         let variants = try await SpellingVariants.proposedEdits(in: text, textAfterLimit: textAfterLimit, score: score)
-        let (proposed, proposerError) = try await proposal
-        let checked = allowed(proposed)
+        let fromLate = try await late
+        let (proposed, proposerError) = early ?? fromLate
+        let checked = allowed(proposed).filter(Self.isSmall)
         let margins = try await EditVerifier(margin: proposedMargin, textAfterLimit: textAfterLimit).verify(checked, in: text, score: score).margins
         let modelled = zip(checked, margins).compactMap { edit, margin in margin.map { ScoredEdit(edit: edit, margin: $0) } }
         let fromModel = Self.kept(modelled, margin: proposedMargin, agreeing: spelled + knownWords, agreedMargin: agreedMargin)
@@ -93,6 +98,14 @@ public struct Corrector {
     static func kept(_ edits: [ScoredEdit], margin: Double, agreeing other: [ScoredEdit], agreedMargin: Double) -> [TextEdit] {
         let agreed = Set(other.filter { $0.margin >= agreedMargin }.map(\.edit))
         return edits.filter { $0.margin >= (agreed.contains($0.edit) ? agreedMargin : margin) }.map(\.edit)
+    }
+
+    /// The verifier favours deleting or replacing long stretches, which shortens the scored text, so a proposed
+    /// edit may change at most `maxEditWords` words on each side.
+    static let maxEditWords = 3
+
+    static func isSmall(_ edit: TextEdit) -> Bool {
+        words(in: edit.original).count <= maxEditWords && words(in: edit.replacement).count <= maxEditWords
     }
 
     /// Unchecked edits stand only if they do not rewrite much of the text.

@@ -1,3 +1,4 @@
+import Synchronization
 import Testing
 @testable import Proofing
 
@@ -227,7 +228,14 @@ private actor Seen {
 @Suite struct CorrectionScopes {
     @Test func theSelectionIsTheScope() {
         let scope = CorrectionScope.resolve(textBefore: "a ", textAfter: " b", selectedText: "teh cat", limit: 100)
-        #expect(scope == CorrectionScope(text: "teh cat", caret: 7, isSelection: true))
+        #expect(scope == CorrectionScope(text: "teh cat", caret: 7, isSelection: true, continuesSentence: true))
+    }
+
+    @Test func aSelectionAfterASentenceEndStartsOne() {
+        for before in ["", "Done. ", "Really?", "First line,\n", "تم؟ "] {
+            #expect(CorrectionScope.resolve(textBefore: before, textAfter: "", selectedText: "teh cat", limit: 100)?.continuesSentence == false)
+        }
+        #expect(CorrectionScope.resolve(textBefore: "I think, ", textAfter: "", selectedText: "teh cat", limit: 100)?.continuesSentence == true)
     }
 
     @Test func takesTheWholeFieldWhenItFits() {
@@ -301,6 +309,33 @@ private actor Seen {
             isKnownWord: { _ in true }
         )
         #expect(alone.edits.isEmpty)
+    }
+
+    @Test func aProposedEditOverLongerTextIsDropped() async throws {
+        let outcome = try await corrector.corrections(
+            in: "Its fine. We met on monday and then we left early.", language: "en",
+            propose: { _ in "It's fine." },
+            // Deleting the rest leaves nothing to score after it, which reads as more likely than any text.
+            score: { _, continuation in continuation.hasPrefix("It's") || continuation.allSatisfy(\.isWhitespace) ? -1 : -9 }
+        )
+        #expect(outcome.edits.map(\.replacement) == ["It's"])
+    }
+
+    @Test func aProposerOnTheScoringModelRunsBeforeAnyScoring() async throws {
+        let events = Mutex<[String]>([])
+        _ = try await corrector.corrections(
+            in: "see you tomorow", language: "en",
+            propose: { text in
+                events.withLock { $0.append("propose") }
+                return text
+            },
+            score: { _, _ in
+                events.withLock { $0.append("score") }
+                return -1
+            },
+            proposesFirst: true
+        )
+        #expect(events.withLock { $0.first } == "propose")
     }
 
     @Test func aFailingWritingModelLeavesTheSpellingFixes() async throws {

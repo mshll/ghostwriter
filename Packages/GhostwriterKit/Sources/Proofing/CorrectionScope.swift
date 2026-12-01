@@ -3,6 +3,8 @@ public struct CorrectionScope: Sendable, Hashable {
     public var text: String
     public var caret: Int
     public var isSelection: Bool
+    /// A selection that starts after other words of its sentence, so its first word is not capitalized.
+    public var continuesSentence = false
 
     /// The selection when there is one; otherwise the field's text around the caret, in whole paragraphs, up to
     /// `limit` characters, earlier paragraphs first. Paragraphs cut by the edge of what the field shows are left
@@ -12,7 +14,9 @@ public struct CorrectionScope: Sendable, Hashable {
     ) -> CorrectionScope? {
         if !selectedText.isEmpty {
             guard selectedText.count <= limit else { return nil }
-            return CorrectionScope(text: selectedText, caret: selectedText.count, isSelection: true)
+            let line = textBefore.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+            let continues = line.last { !$0.isWhitespace }.map { !sentenceEnds.contains($0) } ?? false
+            return CorrectionScope(text: selectedText, caret: selectedText.count, isSelection: true, continuesSentence: continues)
         }
         var before = paragraphs(textBefore)
         var after = paragraphs(textAfter)
@@ -37,6 +41,8 @@ public struct CorrectionScope: Sendable, Hashable {
         }
         return CorrectionScope(text: head + tail, caret: head.count, isSelection: false)
     }
+
+    private static let sentenceEnds: Set<Character> = [".", "!", "?", "…", "؟", "。", "！", "？"]
 
     private static func paragraphs(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
