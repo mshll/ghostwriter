@@ -25,8 +25,7 @@ final class CompletionCoordinator {
     private static let biasStrengths: [Double] = [0, 0.5, 1, 1.5, 2, 3]
     private static let exampleLimits = [0, 1, 2, 2, 3, 4]
     private static let proofreadSelectionLimit = 3000
-    /// Apple's model takes about 5.5 ms per character (`gw-eval --proofread --latency-only`), so the text around
-    /// the caret is kept to about 3 s of it.
+    /// A proofread of 600 characters took 5.7 to 8.7 s (`gw-eval --proofread --latency-only`); time grows with length.
     private static let proofreadAroundCaretLimit = 600
     /// Web apps read the pasteboard well after Command-V, so the next paste waits.
     private static let pasteSettle: Duration = .milliseconds(150)
@@ -1710,8 +1709,11 @@ final class CompletionCoordinator {
             NSSound.beep()
             return
         }
-        let propose = appState.foundationModelsUnavailableReason == nil ? appleProposer() : nil
+        let language = LanguageDetector.language(ofTextBefore: scope.text)
         let score = await correctionScorer()
+        // The suggestion model proposes where its examples cover the language; Apple's model elsewhere.
+        let examples = score == nil ? nil : ExampleProofreader(language: language)
+        let propose = examples.map { exampleProposer($0, continuesSentence: scope.continuesSentence) } ?? (appState.foundationModelsUnavailableReason == nil ? appleProposer() : nil)
         guard propose != nil || score != nil else {
             showNotice(appState.foundationModelsUnavailableReason ?? "Proofreading needs the suggestion model.", in: snapshot)
             return
@@ -1720,8 +1722,9 @@ final class CompletionCoordinator {
         let outcome: Corrector.Outcome
         do {
             outcome = try await Corrector().corrections(
-                in: scope.text, language: LanguageDetector.language(ofTextBefore: scope.text), propose: propose, score: score,
-                ignoredWords: Set(preferences.ignoredTypoWords), isKnownWord: { [weak self] word in await self?.isKnownWord(word) ?? false }
+                in: scope.text, language: language, propose: propose, score: score,
+                ignoredWords: Set(preferences.ignoredTypoWords), isKnownWord: { [weak self] word in await self?.isKnownWord(word) ?? false },
+                proposesFirst: examples != nil
             )
         } catch is CancellationError {
             hideNotice()
@@ -1739,7 +1742,7 @@ final class CompletionCoordinator {
             return
         }
         if let error = outcome.proposerError {
-            Self.log.info("Proofread without Apple's model: \(error.localizedDescription, privacy: .public)")
+            Self.log.info("Proofread without a rewrite to propose edits:\(error.localizedDescription, privacy: .public)")
         }
         Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
         guard !outcome.edits.isEmpty else {
@@ -1764,6 +1767,15 @@ final class CompletionCoordinator {
         recordAcceptance(of: outcome.edits.map(\.replacement).joined(separator: " "), kind: .typo, bundleID: latest.app.bundleID)
         let after = await tracker.snapshot() ?? latest
         showNotice(Self.summary(of: outcome.edits), detail: proofreadUndoHint, in: after)
+    }
+
+    private func exampleProposer(_ proofreader: ExampleProofreader, continuesSentence: Bool) -> Corrector.Propose {
+        let engine = services.engine
+        return { text in
+            try await proofreader.correct(text, continuesSentence: continuesSentence) { prompt, draft, maxTokens in
+                try await engine.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens).text
+            }
+        }
     }
 
     private func appleProposer() -> Corrector.Propose {
