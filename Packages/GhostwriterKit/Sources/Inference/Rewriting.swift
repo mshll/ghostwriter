@@ -10,21 +10,27 @@ public struct Rewrite: Sendable, Hashable {
 }
 
 extension Session {
+    /// Tokens past the draft's length that a rewrite must have room for.
+    static let rewriteSlack = 8
+
     /// The greedy continuation of `prompt` up to the first line break, the end of text or `maxTokens`. The model
     /// is expected to mostly copy `draft`, so each decode also checks up to `lookahead` draft tokens and keeps the
     /// ones the model picks itself. The result is the plain greedy continuation; the draft only saves decodes.
     func rewrite(prompt: String, draft: String, maxTokens: Int, lookahead: Int, abort: AbortSignal) throws -> Rewrite {
         let promptTokens = vocabulary.tokenize(prompt, addSpecial: true)
-        guard !promptTokens.isEmpty, promptTokens.count + maxTokens < context.contextSize else {
+        let guesses = vocabulary.tokenize(draft, addSpecial: false)
+        // The context must hold the draft and a few tokens more; an output cut beyond that is no longer a copy of it.
+        let room = context.contextSize - promptTokens.count - 1
+        guard !promptTokens.isEmpty, room > 0, room >= min(maxTokens, guesses.count + Self.rewriteSlack) else {
             return Rewrite(text: "", tokens: 0, decodes: 0)
         }
+        let maxTokens = min(maxTokens, room)
         var stats = GenerationStats()
         try prefill(promptTokens, abort: abort, stats: &stats)
         guard let sequence = allocateSequence() else { throw InferenceError.decodeFailed(-1) }
         defer { releaseSequence(sequence) }
         context.copySequence(Self.baseSequence, to: sequence)
 
-        let guesses = vocabulary.tokenize(draft, addSpecial: false)
         let width = max(0, min(lookahead, context.batchCapacity - 1))
         var output: [UInt8] = []
         var tokens: [Int32] = []

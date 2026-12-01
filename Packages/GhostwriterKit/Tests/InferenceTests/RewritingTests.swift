@@ -26,6 +26,12 @@ import Testing
         #expect(result.text == " hi.")
     }
 
+    @Test func aLimitPastTheContextStillCopiesADraftThatFits() async throws {
+        let plain = try await ToyEngine.make().engine.rewrite(prompt: "i", draft: "", maxTokens: 12)
+        let long = try await ToyEngine.make().engine.rewrite(prompt: "i", draft: plain.text, maxTokens: 10_000)
+        #expect(long.text.hasPrefix(plain.text))
+    }
+
     @Test func realignsAfterAnEditOnTheNearestRepeat() {
         #expect(Session.realign(1, after: [9, 3], in: [1, 2, 3, 4, 5]) == 3)
         #expect(Session.realign(1, after: [2], in: [1, 2, 3]) == 2)
