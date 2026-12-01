@@ -21,6 +21,11 @@ struct Options {
     var proposerCache: URL?
     var verifyContext: Double? = 0
     var latencyOnly = false
+    /// Proofread with the base model too: none, `quick` (only its own output), or `full` (checked like the others).
+    var baseProposer = BaseProposerMode.none
+    var basePrompt = "mixed"
+    var baseCache: URL?
+    var lookahead = 32
     var textAfter = EditVerifier.defaultTextAfter
     var limit: Int?
     var verbose = false
@@ -81,6 +86,7 @@ struct Options {
                gw-eval --typos <jsonl> [--model <gguf>] [--limit N] [--verbose] [--json out.json]
                        (spell checker and model judge on word rows of eval/data/typos.jsonl: offers, auto-fixes, false flags)
                gw-eval --proofread <jsonl> [--model <gguf>] [--limit N] [--verbose] [--json out.json] [--proposer-cache cache.json] [--verify-context none|<margin> (0)] [--latency-only] [--text-after N (120)]
+                       [--base quick|full] [--base-prompt mixed|<name>] [--base-cache cache.json] [--lookahead N (32)]
                        (proofread eval/data/proofread.jsonl: Apple's on-device model, spell checker guesses, each checked edit by edit with the model)
                gw-eval --decode-curve --set <jsonl> [--limit N (3)] [--curve-tokens N (16)] [--curve-repeats N (9)]
                        (GPU decode time by batch size after each row's prompt)
@@ -116,6 +122,13 @@ struct Options {
             case "--json": options.json = URL(filePath: try value(flag))
             case "--proposer-cache": options.proposerCache = URL(filePath: try value(flag))
             case "--latency-only": options.latencyOnly = true
+            case "--base":
+                let name = try value(flag)
+                guard let mode = BaseProposerMode(rawValue: name) else { throw UsageError("--base takes quick or full") }
+                options.baseProposer = mode
+            case "--base-prompt": options.basePrompt = try value(flag)
+            case "--base-cache": options.baseCache = URL(filePath: try value(flag))
+            case "--lookahead": options.lookahead = try number(flag)
             case "--text-after": options.textAfter = try number(flag)
             case "--verify-context":
                 let text = try value(flag)

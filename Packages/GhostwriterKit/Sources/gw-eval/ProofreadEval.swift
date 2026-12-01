@@ -123,9 +123,32 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     add("apple model") { row in proposals[row.id]?.output.map { Proofread(original: row.text ?? "", modelOutput: $0).corrected } }
 
     var verified: [VerifiedRow] = []
+    var base: [String: BaseProposer.Output] = [:]
+    var loaded: CompletionEngine?
+    func engine() async throws -> CompletionEngine {
+        if let loaded { return loaded }
+        let engine = try await Harness.load(options).engine
+        loaded = engine
+        return engine
+    }
+    if options.baseProposer != .none {
+        let engine = try await engine()
+        let proposer = BaseProposer(engine: engine, promptName: options.basePrompt, lookahead: options.lookahead)
+        base = try await proposer.propose(rows, cache: options.baseCache)
+        add("base model") { row in base[row.id].map { Proofread(original: row.text ?? "", modelOutput: $0.output).corrected } }
+        let times = base.values.map(\.milliseconds)
+        let characters = rows.compactMap(\.text).map(\.count).reduce(0, +)
+        print("base model p50/p95 \(format(Metrics.percentile(times, 0.5), 0)) / \(format(Metrics.percentile(times, 0.95), 0)) ms, "
+            + "\(format(times.reduce(0, +) / Double(max(characters, 1)) * 600, 0)) ms per 600 characters, "
+            + "\(base.values.map(\.tokens).reduce(0, +)) tokens in \(base.values.map(\.decodes).reduce(0, +)) decodes")
+        try await proposer.measureLatency(rows)
+        if options.baseProposer == .quick {
+            try printProofread(configs, options: options, report: nil)
+            return
+        }
+    }
     if options.latencyOnly {
-        let harness = try await Harness.load(options)
-        let engine = harness.engine
+        let engine = try await engine()
         try await measureCorrectorLatency(rows, textAfter: options.textAfter) { before, continuation in
             let scored = try await engine.score(prompt: before, continuation: continuation)
             guard scored.characters > 0 else { throw UnscoredContinuation() }
@@ -134,8 +157,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
         return
     }
     if FileManager.default.fileExists(atPath: options.model.path) {
-        let harness = try await Harness.load(options)
-        let engine = harness.engine
+        let engine = try await engine()
         let score: EditVerifier.Score = { before, continuation in
             let scored = try await engine.score(prompt: before, continuation: continuation)
             guard scored.characters > 0 else { throw UnscoredContinuation() }
@@ -151,6 +173,10 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             verified.append(VerifiedRow(id: row.id, proposer: "spell", edits: spelled.map(\.edit.description), margins: spelled.map(\.margin), milliseconds: 0))
             let variants = try await SpellingVariants.proposedEdits(in: text, textAfterLimit: options.textAfter, score: score)
             verified.append(VerifiedRow(id: row.id, proposer: "variants", edits: variants.map(\.edit.description), margins: variants.map(\.margin), milliseconds: 0))
+            if let output = base[row.id]?.output {
+                let corrected = Proofread(original: text, modelOutput: output).corrected
+                verified.append(try await verify(TextEdit.edits(from: text, to: corrected), row: row, proposer: "base", contextMargin: options.verifyContext, textAfter: options.textAfter, score: score))
+            }
             if (index + 1) % 50 == 0 { print("verified \(index + 1)/\(rows.count) rows") }
         }
         let byRow = Dictionary(grouping: verified, by: \.id)
@@ -178,6 +204,16 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             add("variants, verified \(format(margin, 0))") { corrected($0, proposers: ["variants"], margin: margin) }
         }
         try await measureCorrector(rows, proposals: proposals, textAfter: options.textAfter, score: score, add: add)
+        if !base.isEmpty {
+            for margin in verifierMargins {
+                add("base, verified \(format(margin, 0))") { row in base[row.id] == nil ? nil : corrected(row, proposers: ["base"], margin: margin) }
+            }
+            for margin in verifierMargins {
+                add("base+spell, verified \(format(margin, 0))") { corrected($0, proposers: ["base", "spell"], margin: margin) }
+            }
+            let baseProposals = base.mapValues { ProposedRow(output: $0.output, failure: nil, milliseconds: $0.milliseconds) }
+            try await measureCorrector(rows, proposals: baseProposals, name: "app corrector, base model", textAfter: options.textAfter, score: score, add: add, latency: false)
+        }
         let rewrites = Set(rows.filter { row in
             guard let text = row.text, let output = proposals[row.id]?.output else { return false }
             return Proofread(original: text, modelOutput: output).rewritesTooMuch
@@ -199,6 +235,10 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
         verifyP95: verifyTimes.isEmpty ? nil : Metrics.percentile(verifyTimes, 0.95),
         verified: verified
     )
+    try printProofread(configs, options: options, report: report)
+}
+
+private func printProofread(_ configs: [ProofreadConfig], options: Options, report: ProofreadReport?) throws {
     print("\nconfig                         " + ProofreadTally.header)
     for config in configs { print(config.name.padding(toLength: 30, withPad: " ", startingAt: 0), config.all.line) }
     print("(fixed: injected errors fixed; over-edit: other words changed; edit-rows: rows with any over-edit)")
@@ -212,6 +252,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             print(language.padding(toLength: 30, withPad: " ", startingAt: 0), tally.line)
         }
     }
+    guard let report else { return }
     print("\napple model p50/p95 \(format(report.proposerP50, 0)) / \(format(report.proposerP95, 0)) ms")
     if let p50 = report.verifyP50 { print("verify (per proposer) p50/p95 \(format(p50, 0)) / \(format(report.verifyP95, 0)) ms") }
     if let json = options.json {
@@ -225,8 +266,8 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
 /// The app's path: `Corrector` with the margins the app uses, Apple's outputs from the cache.
 @MainActor
 private func measureCorrector(
-    _ rows: [ProofreadRow], proposals: [String: ProposedRow], textAfter: Int, score: @escaping EditVerifier.Score,
-    add: (String, (ProofreadRow) -> String?) -> Void
+    _ rows: [ProofreadRow], proposals: [String: ProposedRow], name: String = "app corrector", textAfter: Int,
+    score: @escaping EditVerifier.Score, add: (String, (ProofreadRow) -> String?) -> Void, latency: Bool = true
 ) async throws {
     struct CachedFailure: Error {}
     let corrector = Corrector(textAfterLimit: textAfter)
@@ -244,9 +285,9 @@ private func measureCorrector(
         )
         corrected[row.id] = TextEdit.apply(outcome.edits, to: text)
     }
-    add("app corrector") { corrected[$0.id] }
+    add(name) { corrected[$0.id] }
 
-    try await measureCorrectorLatency(rows, textAfter: textAfter, score: score)
+    if latency { try await measureCorrectorLatency(rows, textAfter: textAfter, score: score) }
 }
 
 /// Whole runs with Apple's model live, by scope size, after a warm-up, median of 3: Apple's model alone, then
@@ -393,16 +434,5 @@ private extension TextEdit {
             guard parts.count == 3, bounds.count == 2 else { return nil }
             return TextEdit(range: bounds[0]..<bounds[1], original: parts[1], replacement: parts[2])
         }
-    }
-}
-
-private extension String {
-    var hashValueStable: String {
-        var hash: UInt64 = 1_469_598_103_934_665_603
-        for byte in utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 1_099_511_628_211
-        }
-        return String(hash, radix: 16)
     }
 }
