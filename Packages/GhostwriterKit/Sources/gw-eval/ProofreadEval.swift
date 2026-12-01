@@ -1,6 +1,7 @@
 import Actions
 import Foundation
 import Inference
+import Prompting
 import Proofing
 import Synchronization
 
@@ -133,7 +134,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     }
     if options.baseProposer != .none {
         let engine = try await engine()
-        let proposer = BaseProposer(engine: engine, promptName: options.basePrompt, lookahead: options.lookahead)
+        let proposer = BaseProposer(engine: engine, lookahead: options.lookahead)
         base = try await proposer.propose(rows, cache: options.baseCache)
         add("base model") { row in base[row.id].map { Proofread(original: row.text ?? "", modelOutput: $0.output).corrected } }
         let times = base.values.map(\.milliseconds)
@@ -141,7 +142,6 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
         print("base model p50/p95 \(format(Metrics.percentile(times, 0.5), 0)) / \(format(Metrics.percentile(times, 0.95), 0)) ms, "
             + "\(format(times.reduce(0, +) / Double(max(characters, 1)) * 600, 0)) ms per 600 characters, "
             + "\(base.values.map(\.tokens).reduce(0, +)) tokens in \(base.values.map(\.decodes).reduce(0, +)) decodes")
-        try await proposer.measureLatency(rows)
         if options.baseProposer == .quick {
             try printProofread(configs, options: options, report: nil)
             return
@@ -149,10 +149,14 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     }
     if options.latencyOnly {
         let engine = try await engine()
-        try await measureCorrectorLatency(rows, textAfter: options.textAfter) { before, continuation in
+        let score: EditVerifier.Score = { before, continuation in
             let scored = try await engine.score(prompt: before, continuation: continuation)
             guard scored.characters > 0 else { throw UnscoredContinuation() }
             return scored.logprob
+        }
+        try await measureCorrectorLatency(rows, textAfter: options.textAfter, score: score)
+        try await measureCorrectorLatency(rows, textAfter: options.textAfter, score: score, title: "base model where it has examples") { language in
+            appProposer(engine: engine, lookahead: options.lookahead, language: language)
         }
         return
     }
@@ -204,6 +208,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             add("variants, verified \(format(margin, 0))") { corrected($0, proposers: ["variants"], margin: margin) }
         }
         try await measureCorrector(rows, proposals: proposals, textAfter: options.textAfter, score: score, add: add)
+        try await measureCorrectorLatency(rows, textAfter: options.textAfter, score: score)
         if !base.isEmpty {
             for margin in verifierMargins {
                 add("base, verified \(format(margin, 0))") { row in base[row.id] == nil ? nil : corrected(row, proposers: ["base"], margin: margin) }
@@ -211,8 +216,14 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
             for margin in verifierMargins {
                 add("base+spell, verified \(format(margin, 0))") { corrected($0, proposers: ["base", "spell"], margin: margin) }
             }
-            let baseProposals = base.mapValues { ProposedRow(output: $0.output, failure: nil, milliseconds: $0.milliseconds) }
-            try await measureCorrector(rows, proposals: baseProposals, name: "app corrector, base model", textAfter: options.textAfter, score: score, add: add, latency: false)
+            var mixed = proposals
+            for (id, output) in base { mixed[id] = ProposedRow(output: output.output, failure: nil, milliseconds: output.milliseconds) }
+            try await measureCorrector(
+                rows, proposals: mixed, name: "app corrector, base model", detectsLanguage: true, textAfter: options.textAfter, score: score, add: add
+            )
+            try await measureCorrectorLatency(rows, textAfter: options.textAfter, score: score, title: "base model where it has examples") { language in
+                appProposer(engine: engine, lookahead: options.lookahead, language: language)
+            }
         }
         let rewrites = Set(rows.filter { row in
             guard let text = row.text, let output = proposals[row.id]?.output else { return false }
@@ -266,8 +277,8 @@ private func printProofread(_ configs: [ProofreadConfig], options: Options, repo
 /// The app's path: `Corrector` with the margins the app uses, Apple's outputs from the cache.
 @MainActor
 private func measureCorrector(
-    _ rows: [ProofreadRow], proposals: [String: ProposedRow], name: String = "app corrector", textAfter: Int,
-    score: @escaping EditVerifier.Score, add: (String, (ProofreadRow) -> String?) -> Void, latency: Bool = true
+    _ rows: [ProofreadRow], proposals: [String: ProposedRow], name: String = "app corrector", detectsLanguage: Bool = false,
+    textAfter: Int, score: @escaping EditVerifier.Score, add: (String, (ProofreadRow) -> String?) -> Void
 ) async throws {
     struct CachedFailure: Error {}
     let corrector = Corrector(textAfterLimit: textAfter)
@@ -276,7 +287,7 @@ private func measureCorrector(
         guard let text = row.text else { continue }
         let cached = proposals[row.id]
         let outcome = try await corrector.corrections(
-            in: text, language: row.lang,
+            in: text, language: detectsLanguage ? LanguageDetector.language(ofTextBefore: text) : row.lang,
             propose: { _ in
                 guard let output = cached?.output else { throw CachedFailure() }
                 return output
@@ -286,21 +297,36 @@ private func measureCorrector(
         corrected[row.id] = TextEdit.apply(outcome.edits, to: text)
     }
     add(name) { corrected[$0.id] }
-
-    if latency { try await measureCorrectorLatency(rows, textAfter: textAfter, score: score) }
 }
 
-/// Whole runs with Apple's model live, by scope size, after a warm-up, median of 3: Apple's model alone, then
-/// everything, with the number of scoring calls and their time.
-@MainActor
-func measureCorrectorLatency(_ rows: [ProofreadRow], textAfter: Int, score: @escaping EditVerifier.Score) async throws {
-    let corrector = Corrector(textAfterLimit: textAfter)
+/// Apple's on-device model, run live.
+func appleProposer() -> Corrector.Propose {
     let assistant = WritingAssistant()
-    let live: Corrector.Propose = { text in
+    return { text in
         var output = text
         for try await partial in assistant.run(.fixGrammar, on: text) { output = partial }
         return output
     }
+}
+
+/// The app's proposer choice: the suggestion model where its examples cover the language, else Apple's model.
+func appProposer(engine: CompletionEngine, lookahead: Int, language: String?) -> (propose: Corrector.Propose, sharesEngine: Bool) {
+    guard let proofreader = ExampleProofreader(language: language) else { return (appleProposer(), false) }
+    return ({ text in
+        try await proofreader.correct(text) { prompt, draft, maxTokens in
+            try await engine.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens, lookahead: lookahead).text
+        }
+    }, true)
+}
+
+/// Whole runs with the proposer live, by scope size, after a warm-up, median of 3: the proposer alone, then
+/// everything, with the number of scoring calls and their time. `proposer` picks the proposer for a language.
+@MainActor
+func measureCorrectorLatency(
+    _ rows: [ProofreadRow], textAfter: Int, score: @escaping EditVerifier.Score, title: String = "Apple's model",
+    proposer: (String?) -> (propose: Corrector.Propose, sharesEngine: Bool) = { _ in (appleProposer(), false) }
+) async throws {
+    let corrector = Corrector(textAfterLimit: textAfter)
     let calls = Mutex<(count: Int, milliseconds: Double)>((0, 0))
     let counted: EditVerifier.Score = { before, continuation in
         let start = ContinuousClock.now
@@ -308,29 +334,35 @@ func measureCorrectorLatency(_ rows: [ProofreadRow], textAfter: Int, score: @esc
         return try await score(before, continuation)
     }
     func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
-    _ = try? await live("Warm up the model with a short sentence.")
-    print("\nlang  chars  apple ms  total ms  scores  score ms  edits")
+    _ = try? await proposer("en").propose("Warm up the model with a short sentence.")
+    print("\n\(title)\nlang  chars  propose ms  total ms  scores  score ms  edits")
     for language in ["en", "fr", "ar"] {
+        // Rows whose text is in another language than their label would time a translation, not a correction.
         let texts = rows.filter { $0.lang == language && $0.kind != "clean" }.compactMap(\.text)
+            .filter { LanguageDetector.language(ofTextBefore: $0)?.hasPrefix(language) == true }
         for size in [300, 600, 1_000, 2_000] {
             var scope = ""
             for text in texts where scope.count + text.count + 2 <= size {
                 scope += (scope.isEmpty ? "" : "\n\n") + text
             }
-            var apple: [Double] = []
+            let detected = LanguageDetector.language(ofTextBefore: scope)
+            let (live, sharesEngine) = proposer(detected)
+            var proposing: [Double] = []
             var totals: [Double] = []
             var edits = 0
             for _ in 0..<3 {
                 let start = ContinuousClock.now
                 _ = try? await live(scope)
-                apple.append(milliseconds(since: start))
+                proposing.append(milliseconds(since: start))
                 calls.withLock { $0 = (0, 0) }
                 let begin = ContinuousClock.now
-                edits = try await corrector.corrections(in: scope, language: language, propose: live, score: counted).edits.count
+                edits = try await corrector.corrections(
+                    in: scope, language: detected, propose: live, score: counted, proposesFirst: sharesEngine
+                ).edits.count
                 totals.append(milliseconds(since: begin))
             }
             let scored = calls.withLock { $0 }
-            print([language + "  ", String(scope.count).leftPadded(5), format(median(apple), 0).leftPadded(9),
+            print([language + "  ", String(scope.count).leftPadded(5), format(median(proposing), 0).leftPadded(11),
                    format(median(totals), 0).leftPadded(9), String(scored.count).leftPadded(7),
                    format(scored.milliseconds, 0).leftPadded(9), String(edits).leftPadded(6)].joined(separator: " "))
         }
