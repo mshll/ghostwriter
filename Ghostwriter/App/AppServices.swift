@@ -36,6 +36,12 @@ final class AppServices {
         if !WritingAssistant.isAvailable {
             appState.foundationModelsUnavailableReason = WritingAssistant.unavailableReason ?? "Apple Intelligence is not available on this Mac."
         }
+        #if DEBUG
+        // Runtime tests of the paths without Apple's model: launch with `--args -debugAppleIntelligenceOff YES`.
+        if UserDefaults.standard.bool(forKey: "debugAppleIntelligenceOff") {
+            appState.foundationModelsUnavailableReason = "Apple Intelligence is off (debug launch argument)."
+        }
+        #endif
     }
 
     func statisticsDidChange(in appState: AppState) {
