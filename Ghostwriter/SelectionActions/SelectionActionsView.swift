@@ -7,7 +7,7 @@ enum SelectionActionsPlacement {
 
 struct SelectionActionsView: View {
     static let contentInsets = EdgeInsets(top: 16, leading: 48, bottom: 16, trailing: 48)
-    static let canvasSize = CGSize(width: cardWidth + contentInsets.leading + contentInsets.trailing, height: 440)
+    static let canvasSize = CGSize(width: 600 + contentInsets.leading + contentInsets.trailing, height: 440)
     private static let cardWidth: CGFloat = 440
 
     let model: SelectionActionsModel
@@ -16,31 +16,55 @@ struct SelectionActionsView: View {
     let copy: (String) -> Void
     let close: () -> Void
 
-    @Namespace private var glass
-
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                if placement == .above { resultCard }
-                SelectionToolbar(model: model, labelEdge: placement == .below ? .bottom : .top, close: close)
-                    .glassEffect(.regular, in: .capsule)
-                    .glassEffectID("toolbar", in: glass)
-                    .zIndex(1)
-                if placement == .below { resultCard }
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            if placement == .above { resultCard }
+            SelectionToolbar(model: model, labelEdge: placement == .below ? .bottom : .top, close: close)
+                .chromeSurface(cornerRadius: 10)
+                .zIndex(1)
+            if placement == .below { resultCard }
         }
         .padding(Self.contentInsets)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement == .below ? .topLeading : .bottomLeading)
-        .animation(.smooth(duration: 0.3), value: model.phase == .choosing)
+        .animation(.easeOut(duration: 0.12), value: model.phase == .choosing)
     }
 
     @ViewBuilder private var resultCard: some View {
         if model.phase != .choosing {
             ResultCard(model: model, replace: replace, copy: copy)
                 .frame(width: Self.cardWidth, alignment: .leading)
-                .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                .glassEffectID("result", in: glass)
+                .chromeSurface(cornerRadius: 12)
+                .transition(.opacity.combined(with: .offset(y: placement == .below ? -2 : 2)))
         }
+    }
+}
+
+/// The solid surface shared with the chrome drawn at the caret: white or graphite, a hairline, a soft shadow.
+private struct ChromeSurface: ViewModifier {
+    let cornerRadius: CGFloat
+
+    static let fill = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.173, green: 0.173, blue: 0.180, alpha: 1) : .white
+    })
+    static let hairline = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.10)
+    })
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(shape.fill(Self.fill))
+            .overlay(shape.strokeBorder(Self.hairline, lineWidth: 0.5))
+            .clipShape(shape)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.14), radius: 7, y: 4)
+    }
+}
+
+private extension View {
+    func chromeSurface(cornerRadius: CGFloat) -> some View {
+        modifier(ChromeSurface(cornerRadius: cornerRadius))
     }
 }
 
@@ -50,119 +74,123 @@ private struct SelectionToolbar: View {
     let close: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             if let reason = model.unavailableReason {
                 Label(reason, systemImage: "apple.intelligence")
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 360, alignment: .leading)
-                    .padding(.leading, 10)
+                    .padding(.horizontal, 8)
             } else {
                 ForEach(Array(model.actions.enumerated()), id: \.element) { index, action in
-                    let number = index + 1
                     ToolbarButton(
-                        title: action == .translate ? "Translate to \(model.targetLanguage)" : action.title,
-                        symbol: action.symbol,
+                        title: action.shortTitle,
                         isActive: (model.phase.action ?? model.failedAction) == action,
                         labelEdge: labelEdge,
-                        shortcut: String(number).first.map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) }
+                        shortcut: String(index + 1).first.map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) }
                     ) {
                         model.run(action)
                     }
                 }
                 if model.offersSynonyms {
-                    ToolbarButton(
-                        title: "Synonyms", symbol: "character.book.closed", isActive: model.phase.isSynonyms, labelEdge: labelEdge
-                    ) {
+                    ToolbarButton(title: "Synonyms", isActive: model.phase.isSynonyms, labelEdge: labelEdge) {
                         model.loadSynonyms()
                     }
                 }
             }
             Divider()
                 .frame(height: 14)
-                .padding(.horizontal, 3)
+                .padding(.horizontal, 2)
             ToolbarButton(title: "Close", symbol: "xmark", labelEdge: labelEdge, shortcut: .cancelAction, action: close)
         }
         .padding(3)
+        .fixedSize()
     }
 }
 
 private struct ToolbarButton: View {
     let title: String
-    let symbol: String
+    var symbol: String?
     var isActive = false
     let labelEdge: VerticalEdge
     var shortcut: KeyboardShortcut?
     let action: () -> Void
 
-    private static let labelOffset = ToolbarButtonStyle.size + 10
+    private static let labelOffset = ToolbarButtonStyle.height + 8
 
     @State private var isHovered = false
 
     var body: some View {
-        Button(title, systemImage: symbol, action: action)
-            .labelStyle(.iconOnly)
-            .buttonStyle(ToolbarButtonStyle(isActive: isActive, isHovered: isHovered))
-            .keyboardShortcut(shortcut)
-            .onHover { isHovered = $0 }
-            .overlay(alignment: labelEdge == .bottom ? .top : .bottom) {
-                if isHovered {
-                    HoverLabel(title: title, key: keyName)
-                        .offset(y: labelEdge == .bottom ? Self.labelOffset : -Self.labelOffset)
-                        .transition(.opacity)
-                }
+        Group {
+            if let symbol {
+                Button(title, systemImage: symbol, action: action)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(ToolbarButtonStyle(isActive: isActive, isHovered: isHovered, isIcon: true))
+            } else {
+                Button(title, action: action)
+                    .buttonStyle(ToolbarButtonStyle(isActive: isActive, isHovered: isHovered, isIcon: false))
             }
-            .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+        .keyboardShortcut(shortcut)
+        .onHover { isHovered = $0 }
+        .overlay(alignment: labelEdge == .bottom ? .top : .bottom) {
+            if isHovered, let keyName {
+                KeyLabel(key: keyName)
+                    .offset(y: labelEdge == .bottom ? Self.labelOffset : -Self.labelOffset)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 
     private var keyName: String? {
         switch shortcut {
-        case .some(.cancelAction): "Esc"
+        case .some(.cancelAction): "esc"
         case .some(let shortcut): String(shortcut.key.character)
         case nil: nil
         }
     }
 }
 
-private struct HoverLabel: View {
-    let title: String
-    let key: String?
+/// The key that runs a button, as a keycap.
+private struct KeyLabel: View {
+    let key: String
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(title)
-            if let key {
-                Text(key).foregroundStyle(.secondary)
-            }
-        }
-        .font(.caption.weight(.medium))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .windowBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-        .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
-        .fixedSize()
-        .allowsHitTesting(false)
+        Text(key)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 16, minHeight: 16)
+            .chromeSurface(cornerRadius: 4)
+            .fixedSize()
+            .allowsHitTesting(false)
     }
 }
 
 private struct ToolbarButtonStyle: ButtonStyle {
-    static let size: CGFloat = 28
+    static let height: CGFloat = 26
 
     let isActive: Bool
     let isHovered: Bool
+    let isIcon: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(isActive ? Color.accentColor : Color.primary)
-            .frame(width: Self.size, height: Self.size)
-            .background(Circle().fill(Color.primary.opacity(fillOpacity(isPressed: configuration.isPressed))))
-            .contentShape(Circle())
+            .font(.system(size: isIcon ? 11 : 12, weight: isIcon ? .semibold : .medium))
+            .foregroundStyle(isActive ? Color.accentColor : isIcon ? Color.secondary : Color.primary)
+            .padding(.horizontal, isIcon ? 0 : 9)
+            .frame(minWidth: Self.height, minHeight: Self.height)
+            .background(shape.fill(fill(isPressed: configuration.isPressed)))
+            .contentShape(shape)
     }
 
-    private func fillOpacity(isPressed: Bool) -> Double {
-        if isPressed { 0.16 } else if isActive || isHovered { 0.08 } else { 0 }
+    private func fill(isPressed: Bool) -> Color {
+        if isPressed { return Color.primary.opacity(0.14) }
+        if isActive { return Color.accentColor.opacity(0.14) }
+        return isHovered ? Color.primary.opacity(0.07) : .clear
     }
 }
 
