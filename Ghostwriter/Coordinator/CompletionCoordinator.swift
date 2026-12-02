@@ -1420,7 +1420,7 @@ final class CompletionCoordinator {
         hideSuggestion()
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: fixes.map(\.word)), in: snapshot)
+        armUndo(.typed(edit, ignoring: []), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
         continueAfter(edit, in: snapshot)
     }
@@ -1463,7 +1463,7 @@ final class CompletionCoordinator {
 
     private struct PendingUndo {
         enum Revert {
-            /// Typed over the text before the caret; undoing it ignores the fixed words from then on.
+            /// Typed over the text before the caret; undoing a fix the user did not choose ignores the word from then on.
             case typed(Proofread, ignoring: [String])
             case proofread(Correction)
         }
@@ -1540,6 +1540,8 @@ final class CompletionCoordinator {
             hideAll()
             cancelGeneration()
             apply(edit.reverted, in: snapshot)
+            // Not typing: the read of the restored words does not offer the same fixes again.
+            lastTyping = nil
             ignoring.forEach { preferences.ignoreTypo($0) }
         case .proofread(let correction):
             guard proofreading == nil else { return }
