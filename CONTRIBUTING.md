@@ -59,7 +59,7 @@ swift test --package-path Packages/GhostwriterKit
 | `Packages/GRDBCipher` | GRDB built against SQLCipher. Its `Package.swift` says how to update it. |
 | `…/Capture` | Accessibility focus tracking, text around the caret, caret position and font |
 | `…/Input` | Key monitoring, global shortcuts, text insertion |
-| `…/Overlay` | The ghost-text panel, multi-line drafts, the picker |
+| `…/Overlay` | The ghost-text panel, multi-line drafts, fix marks, notices and the emoji strip |
 | `…/ScreenContext` | Window text near the caret, text recognition from screenshots, clipboard |
 | `…/Actions` | Actions on selected text, the proofread edit and undo, snippet expansion |
 | `…/Proofing` | Typo detection with the system spell checker, the model judge that confirms fixes, sentence checks |
