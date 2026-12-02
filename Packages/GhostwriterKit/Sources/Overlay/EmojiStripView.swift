@@ -48,9 +48,11 @@ final class EmojiStripView: ChromeView {
         Self.size(names: choices.map(\.name), key: key)
     }
 
+    /// The first choice sits under the colon: at the leading edge, which is the right one in right-to-left text.
     private func cellRect(_ index: Int) -> CGRect {
-        let slot = direction == .leftToRight ? index : choices.count - 1 - index
-        return CGRect(x: Self.inset + CGFloat(slot) * (Self.cellSize + Self.cellGap), y: Self.inset, width: Self.cellSize, height: Self.cellSize)
+        let offset = Self.inset + CGFloat(index) * (Self.cellSize + Self.cellGap)
+        let x = direction == .leftToRight ? offset : bounds.width - offset - Self.cellSize
+        return CGRect(x: x, y: Self.inset, width: Self.cellSize, height: Self.cellSize)
     }
 
     /// The name with the typed part in bold, as in ":**fi**re:".

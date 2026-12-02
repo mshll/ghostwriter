@@ -37,6 +37,7 @@ final class FixPreviewView: ChromeView {
     }
 
     /// Drops whole words, and fixes, from the start until the text fits in `maxLines`, so the end, where the caret is, stays.
+    /// The last fix always stays: past it, words go from the end instead.
     static func fitted(_ preview: FixPreview, font: NSFont, direction: WritingDirection, width: CGFloat) -> NSAttributedString {
         let previewFont = NSFont(descriptor: font.fontDescriptor, size: fontSize) ?? .systemFont(ofSize: fontSize)
         let fixFont = NSFontManager.shared.convert(previewFont, toHaveTrait: .boldFontMask)
@@ -49,6 +50,7 @@ final class FixPreviewView: ChromeView {
         if let last = segments.indices.last { segments[last].text = String(segments[last].text.reversed().drop(while: \.isWhitespace).reversed()) }
         let lineHeight = ceil(previewFont.ascender - previewFont.descender + previewFont.leading)
         var dropped = false
+        var cutEnd = false
         while true {
             let string = NSMutableAttributedString()
             if dropped {
@@ -59,11 +61,24 @@ final class FixPreviewView: ChromeView {
                     ? [.font: fixFont, .foregroundColor: Chrome.changedInk]
                     : [.font: previewFont, .foregroundColor: Chrome.ink]))
             }
+            if cutEnd {
+                string.append(NSAttributedString(string: " …", attributes: [.font: previewFont, .foregroundColor: Chrome.tertiaryInk]))
+            }
             string.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: string.length))
             let height = string.boundingRect(
                 with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]
             ).height
             guard height > lineHeight * CGFloat(maxLines) + 1, segments.count > 1 else { return string }
+            if segments[0].isFix, segments.filter(\.isFix).count == 1 {
+                guard let last = segments.indices.last, last > 0, !segments[last].isFix else { return string }
+                cutEnd = true
+                if let cut = segments[last].text.lastIndex(where: \.isWhitespace) {
+                    segments[last].text = String(segments[last].text[..<cut])
+                } else {
+                    segments.removeLast()
+                }
+                continue
+            }
             if !segments[0].isFix {
                 segments[0].text = String(
                     segments[0].text.drop(while: \.isWhitespace).drop(while: { !$0.isWhitespace }).drop(while: \.isWhitespace)

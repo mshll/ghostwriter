@@ -92,7 +92,7 @@ enum ChromeLayout {
     {
         var y = anchor.maxY + gap
         if y + size.height > screen.maxY { y = anchor.minY - gap - size.height }
-        y = min(max(y, screen.minY), screen.maxY - size.height)
+        y = max(min(y, screen.maxY - size.height), screen.minY)
         let start = direction == .leftToRight ? anchor.minX : anchor.maxX - size.width
         let x = min(max(start, screen.minX), screen.maxX - size.width)
         return CGRect(x: x, y: y, width: size.width, height: size.height)

@@ -118,12 +118,17 @@ actor CaptureWorker {
                 return spans.map { _ in nil }
             }
             let caret = selection.location + selection.length
-            return try spans.map { span throws(AXFailure) -> CGRect? in
+            return spans.map { span -> CGRect? in
                 let location = caret + span.offset
                 guard location >= 0, span.length > 0,
                       let parameter = AXDecode.rangeValue(CFRange(location: location, length: span.length))
                 else { return nil }
-                return AXDecode.rect(try element.parameterized(kAXBoundsForRangeParameterizedAttribute, parameter))
+                do throws(AXFailure) {
+                    return AXDecode.rect(try element.parameterized(kAXBoundsForRangeParameterizedAttribute, parameter))
+                } catch {
+                    Self.log.debug("Reading the bounds of a word failed: \(error.code.rawValue)")
+                    return nil
+                }
             }
         } catch {
             Self.log.debug("Reading text bounds failed: \(error.code.rawValue)")

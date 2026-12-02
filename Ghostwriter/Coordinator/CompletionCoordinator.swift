@@ -493,7 +493,7 @@ final class CompletionCoordinator {
         defer { Self.signposter.endInterval("Key", signpost) }
         proofreadTap.interrupt(keyCode: event.keyCode)
         let pressed = HotKey(keyCode: event.keyCode, modifierFlags: NSEvent.ModifierFlags(rawValue: event.modifiers))
-        guard !registeredKeys.contains(pressed) else { return }
+        guard !registeredKeys.contains(pressed), !isProofreadShortcut(pressed) else { return }
         pointerMovedLast = false
         hideNotice()
         clearPendingUndo()
@@ -1385,6 +1385,7 @@ final class CompletionCoordinator {
 
     /// Underlines the misspelled words and shows the text as it reads fixed, in a card below the caret's line.
     private func showTypos(_ fixes: [TypoFix], in snapshot: FieldSnapshot) -> Bool {
+        clearPendingUndo()
         hideNotice()
         overlay.hide()
         var keys = [Self.hintName(acceptKey(for: snapshot))]
@@ -1419,7 +1420,7 @@ final class CompletionCoordinator {
         hideSuggestion()
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: nil), in: snapshot)
+        armUndo(.typed(edit, ignoring: fixes.map(\.word)), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
         continueAfter(edit, in: snapshot)
     }
@@ -1453,7 +1454,7 @@ final class CompletionCoordinator {
     private func autoFix(_ fix: TypoFix, in snapshot: FieldSnapshot) {
         guard let edit = edit(applying: [fix], in: snapshot) else { return }
         recordAcceptance(of: fix.correction, kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: fix.word), in: snapshot)
+        armUndo(.typed(edit, ignoring: [fix.word]), in: snapshot)
         markChanged(TypoFix.correctedWords([fix], in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
         continueAfter(edit, in: snapshot)
     }
@@ -1462,8 +1463,8 @@ final class CompletionCoordinator {
 
     private struct PendingUndo {
         enum Revert {
-            /// Typed over the text before the caret; undoing a fix the user did not choose ignores the word from then on.
-            case typed(Proofread, ignoring: String?)
+            /// Typed over the text before the caret; undoing it ignores the fixed words from then on.
+            case typed(Proofread, ignoring: [String])
             case proofread(Correction)
         }
 
@@ -1507,7 +1508,10 @@ final class CompletionCoordinator {
     /// Underlines `words` once the change has reached the field, whose text before the caret then ends with `suffix`.
     private func markChanged(_ words: [CaretWord], filled: Bool, endingWith suffix: String? = nil, in snapshot: FieldSnapshot) {
         guard let id = pendingUndo?.id else { return }
-        enqueueInsertion { [weak self, tracker] in
+        let landing = insertion
+        Task { [weak self, tracker] in
+            await landing?.value
+            guard self?.pendingUndo?.id == id else { return }
             do {
                 try await Task.sleep(for: Self.pasteSettle)
             } catch {
@@ -1530,12 +1534,13 @@ final class CompletionCoordinator {
                   edit.canRevert(textBefore: snapshot.textBefore + typedSinceRead, selectedText: snapshot.selectedText)
             else {
                 Self.log.info("Typo fix undo skipped: the text moved")
+                if let pid = field?.app.pid { TextInserter.post(.escape, to: pid) }
                 return
             }
             hideAll()
             cancelGeneration()
             apply(edit.reverted, in: snapshot)
-            if let ignoring { preferences.ignoreTypo(ignoring) }
+            ignoring.forEach { preferences.ignoreTypo($0) }
         case .proofread(let correction):
             guard proofreading == nil else { return }
             proofreading = Task { [weak self, tracker] in
@@ -1802,19 +1807,26 @@ final class CompletionCoordinator {
     /// nothing to proofread.
     private func proofread(byTap: Bool = false) {
         guard preferences.proofreadEnabled, proofreading == nil else { return }
+        let pending = pendingUndo
         proofreading = Task { [weak self, tracker] in
             defer { self?.proofreading = nil }
             guard let snapshot = await tracker.snapshot() else {
                 if !byTap { NSSound.beep() }
                 return
             }
-            await self?.proofread(snapshot, byTap: byTap)
+            await self?.proofread(snapshot, byTap: byTap, pending: pending)
         }
     }
 
-    /// The same trigger again, while the last proofread's marks show, takes it back.
-    private func proofread(_ snapshot: FieldSnapshot, byTap: Bool) async {
-        if let pending = pendingUndo, pending.field == snapshot.id, case .proofread(let correction) = pending.revert {
+    private func isProofreadShortcut(_ key: HotKey) -> Bool {
+        guard let shortcut = KeyboardShortcuts.getShortcut(for: .proofread) else { return false }
+        return key == HotKey(keyCode: UInt16(shortcut.carbonKeyCode), modifierFlags: shortcut.modifiers)
+    }
+
+    /// The same trigger again, while the last proofread's marks show, takes it back. `pending` is the undo armed when
+    /// the trigger came, before the field read.
+    private func proofread(_ snapshot: FieldSnapshot, byTap: Bool, pending: PendingUndo?) async {
+        if let pending, pending.id == pendingUndo?.id, pending.field == snapshot.id, case .proofread(let correction) = pending.revert {
             clearPendingUndo()
             await undoProofread(correction, in: snapshot)
             return

@@ -77,6 +77,12 @@ import Testing
             == CGRect(x: 380, y: 122, width: 120, height: 22))
     }
 
+    @Test func aPanelTallerThanTheScreenStartsAtItsTop() {
+        let anchor = CGRect(x: 200, y: 100, width: 300, height: 18)
+        let tall = CGSize(width: 120, height: 900)
+        #expect(ChromeLayout.below(tall, anchor: anchor, screen: screen, direction: .leftToRight).minY == screen.minY)
+    }
+
     @Test func flipsAboveTheLineAtTheScreensEnd() {
         let anchor = CGRect(x: 950, y: 780, width: 20, height: 18)
         #expect(ChromeLayout.below(size, anchor: anchor, screen: screen, direction: .leftToRight)
@@ -93,6 +99,16 @@ import Testing
         #expect(text.hasPrefix("… "))
         #expect(text.hasSuffix("the end"))
         #expect(!text.contains("word1 "))
+    }
+
+    @Test func previewKeepsTheLastFixWhenTheTextAfterItIsLong() {
+        let tail = (1...200).map { "word\($0)" }.joined(separator: " ")
+        let preview = FixPreview([.init("I saw ", isFix: false), .init("the", isFix: true), .init(" " + tail, isFix: false)])
+        let text = FixPreviewView.fitted(preview, font: .systemFont(ofSize: 13), direction: .leftToRight, width: 300)
+        #expect(text.string.contains("the"))
+        #expect(text.string.hasSuffix(" …"))
+        let height = text.boundingRect(with: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height
+        #expect(height < 4 * 18)
     }
 
     @Test func shortPreviewIsKeptWhole() {
