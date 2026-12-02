@@ -130,7 +130,12 @@ struct Options {
             case "--text-after": options.textAfter = try number(flag)
             case "--verify-context":
                 let text = try value(flag)
-                options.verifyContext = text == "none" ? nil : Double(text)
+                if text == "none" {
+                    options.verifyContext = nil
+                } else {
+                    guard let margin = Double(text) else { throw UsageError("--verify-context takes none or a margin") }
+                    options.verifyContext = margin
+                }
             case "--limit": options.limit = try number(flag)
             case "--verbose": options.verbose = true
             case "--no-warm": options.warm = false
