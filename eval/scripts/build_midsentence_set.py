@@ -3,7 +3,8 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""Build eval/data/proofread-midsentence.jsonl: selections that start mid-sentence, from eval/data/proofread.jsonl.
+"""Build eval/data/proofread-midsentence.jsonl: selections that start mid-sentence, from eval/data/proofread.jsonl,
+and eval/data/proofread-dirtylead.jsonl: the same, cut between two errors so the sentence start holds one.
 
 Each row is proofread as a selection; "before" holds the words of its sentence before it, as written.
 
@@ -23,6 +24,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "eval/data/proofread.jsonl"
 OUT = ROOT / "eval/data/proofread-midsentence.jsonl"
+DIRTY_OUT = ROOT / "eval/data/proofread-dirtylead.jsonl"
+DIRTY_SEED = 11
+DIRTY_PER_LANGUAGE = 12
 SEED = 7
 PER_KIND = 10
 ENDS = set(".!?…؟")
@@ -87,6 +91,42 @@ def main():
     OUT.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in out), encoding="utf-8")
     print(f"wrote {len(out)} rows to {OUT.relative_to(ROOT)}")
     print(dict(sorted(Counter((row["lang"], row["kind"]) for row in out).items())))
+    dirty_lead()
+
+
+def dirty_lead():
+    rng = random.Random(DIRTY_SEED)
+    rows = [json.loads(line) for line in SOURCE.read_text(encoding="utf-8").splitlines()]
+    rng.shuffle(rows)
+    out, made = [], Counter()
+    for row in rows:
+        if row["kind"] not in ("typo", "grammar"):
+            continue
+        text, truth = row["text"], row["truth"]
+        written, right = spans(text), spans(truth)
+        if len(written) != len(right):
+            continue
+        wrong = [i for i in range(len(written)) if text[slice(*written[i])] != truth[slice(*right[i])]]
+        for first, second in zip(wrong, wrong[1:]):
+            cuts = list(range(first + 1, second + 1))
+            rng.shuffle(cuts)
+            for k in cuts:
+                lead = text[: written[k][0]]
+                if not lead.strip() or "\n" in lead or any(c in ENDS for c in text[written[first][1] : written[k][0]]):
+                    continue
+                if lead.rstrip()[-1] in ENDS:
+                    continue
+                if made[row["lang"]] >= DIRTY_PER_LANGUAGE:
+                    break
+                made[row["lang"]] += 1
+                out.append({"id": f"d-{row['lang']}-{made[row['lang']]:03}", "lang": row["lang"], "kind": "lead-errors",
+                            "before": lead, "text": text[written[k][0]:], "truth": truth[right[k][0]:]})
+                break
+            else:
+                continue
+            break
+    DIRTY_OUT.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in out), encoding="utf-8")
+    print(f"wrote {len(out)} rows to {DIRTY_OUT.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

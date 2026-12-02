@@ -15,7 +15,10 @@ func evaluateSentenceStart(_ rows: [ProofreadRow], options: Options) async throw
         guard scored.characters > 0 else { throw UnscoredContinuation() }
         return scored.logprob
     }
-    enum Variant: String, CaseIterable { case none = "no sentence start", keptCase = "first letter's case kept", sentenceStart = "sentence start read" }
+    enum Variant: String, CaseIterable {
+        case none = "no sentence start", keptCase = "first letter's case kept", proposerOnly = "sentence start, proposer only"
+        case sentenceStart = "sentence start read"
+    }
     var corrected: [Variant: [String: String]] = [:]
     let corrector = Corrector(textAfterLimit: options.textAfter)
     for (index, row) in rows.enumerated() {
@@ -23,10 +26,11 @@ func evaluateSentenceStart(_ rows: [ProofreadRow], options: Options) async throw
         let lead = row.before ?? ""
         for variant in Variant.allCases {
             let start = variant == .sentenceStart ? lead : ""
+            let proposerStart = variant == .sentenceStart || variant == .proposerOnly ? lead : ""
             let outcome = try await corrector.corrections(
                 in: text, language: proofreader.language,
                 propose: { text in
-                    let output = try await proofreader.correct(text, sentenceStart: start) { prompt, draft, maxTokens in
+                    let output = try await proofreader.correct(text, sentenceStart: proposerStart) { prompt, draft, maxTokens in
                         try await engine.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens, lookahead: lookahead).text
                     }
                     return variant == .keptCase && !lead.isEmpty ? keepingFirstLetterCase(of: text, in: output) : output
