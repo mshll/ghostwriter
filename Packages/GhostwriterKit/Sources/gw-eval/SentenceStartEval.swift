@@ -18,13 +18,28 @@ func evaluateSentenceStart(_ rows: [ProofreadRow], options: Options) async throw
     enum Variant: String, CaseIterable {
         case none = "no sentence start", keptCase = "first letter's case kept", proposerOnly = "sentence start, proposer only"
         case sentenceStart = "sentence start read"
+        case apple = "apple, no sentence start", appleScored = "apple, sentence start scored"
     }
+    struct NoProposal: Error {}
+    let proposals = try await proposeWithFoundationModels(rows, options: options)
     var corrected: [Variant: [String: String]] = [:]
     let corrector = Corrector(textAfterLimit: options.textAfter)
     for (index, row) in rows.enumerated() {
         guard let text = row.text, let proofreader = ExampleProofreader(language: LanguageDetector.language(ofTextBefore: text)) else { continue }
         let lead = row.before ?? ""
-        for variant in Variant.allCases {
+        for variant in [Variant.apple, .appleScored] {
+            let output = proposals[row.id]?.output
+            let outcome = try await corrector.corrections(
+                in: text, language: proofreader.language,
+                propose: { _ in
+                    guard let output else { throw NoProposal() }
+                    return output
+                },
+                score: score, sentenceStart: variant == .appleScored ? lead : ""
+            )
+            corrected[variant, default: [:]][row.id] = TextEdit.apply(outcome.edits, to: text)
+        }
+        for variant in Variant.allCases where variant != .apple && variant != .appleScored {
             let start = variant == .sentenceStart ? lead : ""
             let proposerStart = variant == .sentenceStart || variant == .proposerOnly ? lead : ""
             let outcome = try await corrector.corrections(
