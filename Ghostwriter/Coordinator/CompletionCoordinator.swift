@@ -1459,20 +1459,18 @@ final class CompletionCoordinator {
 
     private func prewarmProofreading(for snapshot: FieldSnapshot) {
         guard preferences.proofreadEnabled, appState.foundationModelsUnavailableReason == nil,
-              !suggestionModelProposes(in: snapshot),
+              proofreadUsesAppleModel(in: snapshot),
               lastProofreadPrewarm.map({ ContinuousClock.now - $0 > Self.proofreadPrewarmInterval }) ?? true else { return }
         lastProofreadPrewarm = .now
         services.assistant.prewarm()
     }
 
-    /// Whether a proofread in this field would get its fixes from the suggestion model, leaving Apple's model unused.
-    /// An empty field goes by the user's preferred languages.
-    private func suggestionModelProposes(in snapshot: FieldSnapshot) -> Bool {
-        guard case .ready = appState.modelStatus else { return false }
-        if let language = LanguageDetector.language(ofTextBefore: snapshot.textBefore + snapshot.textAfter) {
-            return ExampleProofreader.covers(language)
-        }
-        return Locale.preferredLanguages.allSatisfy(ExampleProofreader.covers)
+    /// Whether a proofread in this field would get its fixes from Apple's model. An empty field goes by the user's
+    /// preferred languages.
+    private func proofreadUsesAppleModel(in snapshot: FieldSnapshot) -> Bool {
+        let ready = if case .ready = appState.modelStatus { true } else { false }
+        let languages = LanguageDetector.language(ofTextBefore: snapshot.textBefore + snapshot.textAfter).map { [$0] } ?? Locale.preferredLanguages
+        return languages.contains { FixProposer(language: $0, suggestionModelReady: ready, appleModelAvailable: true) == .apple }
     }
 
     // MARK: Emoji
@@ -1722,9 +1720,14 @@ final class CompletionCoordinator {
         }
         let language = LanguageDetector.language(ofTextBefore: scope.text)
         let score = await correctionScorer()
-        // The suggestion model proposes where its examples cover the language; Apple's model elsewhere.
-        let examples = score == nil ? nil : ExampleProofreader(language: language)
-        let propose = examples.map { exampleProposer($0, continuesSentence: scope.continuesSentence) } ?? (appState.foundationModelsUnavailableReason == nil ? appleProposer() : nil)
+        let proposer = FixProposer(
+            language: language, suggestionModelReady: score != nil, appleModelAvailable: appState.foundationModelsUnavailableReason == nil
+        )
+        let propose: Corrector.Propose? = switch proposer {
+        case .suggestionModel(let proofreader): exampleProposer(proofreader, sentenceStart: scope.sentenceStart)
+        case .apple: appleProposer()
+        case .none: nil
+        }
         guard propose != nil || score != nil else {
             showNotice(appState.foundationModelsUnavailableReason ?? "Proofreading needs the suggestion model.", in: snapshot)
             return
@@ -1735,7 +1738,7 @@ final class CompletionCoordinator {
             outcome = try await Corrector().corrections(
                 in: scope.text, language: language, propose: propose, score: score,
                 ignoredWords: Set(preferences.ignoredTypoWords), isKnownWord: { [weak self] word in await self?.isKnownWord(word) ?? false },
-                proposesFirst: examples != nil
+                proposesFirst: proposer.runsOnTheScoringModel, sentenceStart: scope.sentenceStart
             )
         } catch is CancellationError {
             hideNotice()
@@ -1755,7 +1758,7 @@ final class CompletionCoordinator {
         if let error = outcome.proposerError {
             Self.log.info("Proofread without a rewrite to propose edits:\(error.localizedDescription, privacy: .public)")
         }
-        Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
+        Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public) with \(proposer.description, privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
         guard !outcome.edits.isEmpty else {
             if propose != nil, outcome.proposerError == nil {
                 showNotice("✓ No errors", in: latest)
@@ -1780,10 +1783,10 @@ final class CompletionCoordinator {
         showNotice(Self.summary(of: outcome.edits), detail: proofreadUndoHint, in: after)
     }
 
-    private func exampleProposer(_ proofreader: ExampleProofreader, continuesSentence: Bool) -> Corrector.Propose {
+    private func exampleProposer(_ proofreader: ExampleProofreader, sentenceStart: String) -> Corrector.Propose {
         let engine = services.engine
         return { text in
-            try await proofreader.correct(text, continuesSentence: continuesSentence) { prompt, draft, maxTokens in
+            try await proofreader.correct(text, sentenceStart: sentenceStart) { prompt, draft, maxTokens in
                 try await engine.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens).text
             }
         }

@@ -3,8 +3,11 @@ public struct CorrectionScope: Sendable, Hashable {
     public var text: String
     public var caret: Int
     public var isSelection: Bool
-    /// A selection that starts after other words of its sentence, so its first word is not capitalized.
-    public var continuesSentence = false
+    /// For a selection that starts after other words of its sentence, those words as written, up to
+    /// `sentenceStartLimit` characters; empty otherwise. Proofreading reads them before the selection.
+    public var sentenceStart = ""
+
+    public static let sentenceStartLimit = 200
 
     /// The selection when there is one; otherwise the field's text around the caret, in whole paragraphs, up to
     /// `limit` characters, earlier paragraphs first. Paragraphs cut by the edge of what the field shows are left
@@ -14,9 +17,9 @@ public struct CorrectionScope: Sendable, Hashable {
     ) -> CorrectionScope? {
         if !selectedText.isEmpty {
             guard selectedText.count <= limit else { return nil }
-            let line = textBefore.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
-            let continues = line.last { !$0.isWhitespace }.map { !sentenceEnds.contains($0) } ?? false
-            return CorrectionScope(text: selectedText, caret: selectedText.count, isSelection: true, continuesSentence: continues)
+            return CorrectionScope(
+                text: selectedText, caret: selectedText.count, isSelection: true, sentenceStart: sentenceStart(before: textBefore)
+            )
         }
         var before = paragraphs(textBefore)
         var after = paragraphs(textAfter)
@@ -43,6 +46,18 @@ public struct CorrectionScope: Sendable, Hashable {
     }
 
     private static let sentenceEnds: Set<Character> = [".", "!", "?", "…", "؟", "。", "！", "？"]
+
+    /// The text after the last sentence end on the last line, cut at a word to `sentenceStartLimit` characters.
+    static func sentenceStart(before text: String) -> String {
+        let line = text.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+        var start = line.lastIndex(where: sentenceEnds.contains).map(line.index(after:)) ?? line.startIndex
+        if line.distance(from: start, to: line.endIndex) > sentenceStartLimit {
+            let cut = line.index(line.endIndex, offsetBy: -sentenceStartLimit)
+            start = line[cut...].firstIndex(where: \.isWhitespace) ?? cut
+        }
+        let words = line[start...].drop(while: \.isWhitespace)
+        return words.contains(where: { $0.isLetter || $0.isNumber }) ? String(words) : ""
+    }
 
     private static func paragraphs(_ text: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

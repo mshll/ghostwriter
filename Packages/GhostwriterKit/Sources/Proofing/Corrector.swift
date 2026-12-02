@@ -47,11 +47,14 @@ public struct Corrector {
     /// Without `score`, the writing model's edits stand unchecked unless they rewrite much of the text, and the
     /// spell checker proposes nothing. No edit changes a word in `ignoredWords` (lowercased). The spell checker
     /// alone leaves words `isKnownWord` says the person writes often, but its fix still counts as agreement when
-    /// the writing model proposes the same one.
+    /// the writing model proposes the same one. `sentenceStart`, the words of the sentence before a `text` that
+    /// starts mid-sentence, is read before `text` when scoring; `propose` gets it on its own.
     public func corrections(
         in text: String, language: String?, propose: Propose?, score: EditVerifier.Score?,
-        ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }, proposesFirst: Bool = false
+        ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }, proposesFirst: Bool = false,
+        sentenceStart: String = ""
     ) async throws -> Outcome {
+        let score = score.map { Self.score($0, after: sentenceStart) }
         // A proposer that runs on the scoring model goes first: interleaved, each would evict the other's prompt.
         let early = proposesFirst ? try await Self.proposal(for: text, propose: propose, unchecked: score == nil) : nil
         async let late = proposesFirst ? ([], nil) : Self.proposal(for: text, propose: propose, unchecked: score == nil)
@@ -92,6 +95,12 @@ public struct Corrector {
         return Outcome(
             edits: Self.merge(fromModel, allowed(Self.merge(fromSpelling, fromVariants))), proposerError: proposerError, counts: counts
         )
+    }
+
+    /// `score` with `sentenceStart` read before the text.
+    static func score(_ score: @escaping EditVerifier.Score, after sentenceStart: String) -> EditVerifier.Score {
+        guard !sentenceStart.isEmpty else { return score }
+        return { before, continuation in try await score(sentenceStart + before, continuation) }
     }
 
     /// The edits with at least `margin`, or `agreedMargin` where the other source proposes the same edit.

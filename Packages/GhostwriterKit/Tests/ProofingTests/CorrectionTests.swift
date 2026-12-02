@@ -228,14 +228,18 @@ private actor Seen {
 @Suite struct CorrectionScopes {
     @Test func theSelectionIsTheScope() {
         let scope = CorrectionScope.resolve(textBefore: "a ", textAfter: " b", selectedText: "teh cat", limit: 100)
-        #expect(scope == CorrectionScope(text: "teh cat", caret: 7, isSelection: true, continuesSentence: true))
+        #expect(scope == CorrectionScope(text: "teh cat", caret: 7, isSelection: true, sentenceStart: "a "))
     }
 
-    @Test func aSelectionAfterASentenceEndStartsOne() {
-        for before in ["", "Done. ", "Really?", "First line,\n", "تم؟ "] {
-            #expect(CorrectionScope.resolve(textBefore: before, textAfter: "", selectedText: "teh cat", limit: 100)?.continuesSentence == false)
+    @Test func aSelectionMidSentenceCarriesTheSentenceStart() {
+        for before in ["", "Done. ", "Really?", "First line,\n", "تم؟ ", "Hi.   "] {
+            #expect(CorrectionScope.resolve(textBefore: before, textAfter: "", selectedText: "teh cat", limit: 100)?.sentenceStart == "")
         }
-        #expect(CorrectionScope.resolve(textBefore: "I think, ", textAfter: "", selectedText: "teh cat", limit: 100)?.continuesSentence == true)
+        #expect(CorrectionScope.resolve(textBefore: "Done. I think, ", textAfter: "", selectedText: "teh cat", limit: 100)?.sentenceStart == "I think, ")
+        #expect(CorrectionScope.resolve(textBefore: "One\nand tw", textAfter: "", selectedText: "o", limit: 100)?.sentenceStart == "and tw")
+        let long = String(repeating: "word ", count: 60)
+        let start = CorrectionScope.sentenceStart(before: long)
+        #expect(start.count <= CorrectionScope.sentenceStartLimit && start.hasPrefix("word"))
     }
 
     @Test func takesTheWholeFieldWhenItFits() {
@@ -336,6 +340,20 @@ private actor Seen {
             proposesFirst: true
         )
         #expect(events.withLock { $0.first } == "propose")
+    }
+
+    @Test func editsAreScoredAfterTheSentenceStart() async throws {
+        let befores = Mutex<Set<String>>([])
+        _ = try await corrector.corrections(
+            in: "dont know", language: "en", propose: { _ in "don't know" },
+            score: { before, _ in
+                befores.withLock { _ = $0.insert(before) }
+                return -1
+            },
+            sentenceStart: "I really "
+        )
+        #expect(befores.withLock { $0 }.contains("I really "))
+        #expect(befores.withLock { $0 }.allSatisfy { $0.hasPrefix("I really ") })
     }
 
     @Test func aFailingWritingModelLeavesTheSpellingFixes() async throws {

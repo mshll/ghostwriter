@@ -11,6 +11,8 @@ struct ProofreadRow: Decodable {
     var kind: String
     var text: String?
     var truth: String
+    /// For a row proofread as a selection that starts mid-sentence: the words of the sentence before it.
+    var before: String?
 }
 
 struct ProofreadResult: Encodable {
@@ -101,6 +103,10 @@ private let verifierMargins: [Double] = [0, 1, 2, 3, 4, 6]
 @MainActor
 func evaluateProofread(_ options: Options, set: URL) async throws {
     let rows = try loadProofreadRows(from: set, limit: options.limit)
+    if rows.contains(where: { $0.before != nil }) {
+        try await evaluateSentenceStart(rows, options: options)
+        return
+    }
     let proposals = try await proposeWithFoundationModels(rows, options: options)
 
     var configs: [ProofreadConfig] = []
@@ -249,7 +255,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     try printProofread(configs, options: options, report: report)
 }
 
-private func printProofread(_ configs: [ProofreadConfig], options: Options, report: ProofreadReport?) throws {
+func printProofread(_ configs: [ProofreadConfig], options: Options, report: ProofreadReport?) throws {
     print("\nconfig                         " + ProofreadTally.header)
     for config in configs { print(config.name.padding(toLength: 30, withPad: " ", startingAt: 0), config.all.line) }
     print("(fixed: injected errors fixed; over-edit: other words changed; edit-rows: rows with any over-edit)")
@@ -427,7 +433,7 @@ private func verify(
     )
 }
 
-private func measure(_ corrected: String, original text: String, truth: String, into result: inout ProofreadResult) {
+func measure(_ corrected: String, original text: String, truth: String, into result: inout ProofreadResult) {
     let original = words(text)
     let truthWords = words(truth)
     let correctedWords = words(corrected)

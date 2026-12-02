@@ -3,7 +3,7 @@ import NaturalLanguage
 
 /// Corrects text with the suggestion model: a plain-text prompt of worked examples in the text's language, then
 /// the text a few sentences at a time, which the model writes out again with its mistakes fixed.
-public struct ExampleProofreader: Sendable {
+public struct ExampleProofreader: Sendable, Equatable {
     /// The model's greedy continuation of `prompt` to the end of its line, given that it mostly copies `draft`.
     public typealias Rewrite = @Sendable (_ prompt: String, _ draft: String, _ maxTokens: Int) async throws -> String
 
@@ -24,9 +24,11 @@ public struct ExampleProofreader: Sendable {
         String(language.prefix { $0 != "-" && $0 != "_" })
     }
 
-    /// `continuesSentence`: the text starts after other words of its sentence, so its first letter keeps its case.
-    public func correct(_ text: String, continuesSentence: Bool = false, rewrite: Rewrite) async throws -> String {
+    /// `sentenceStart`: the words of the sentence before `text` when `text` starts mid-sentence, as written. The
+    /// model reads them and continues after them, so it does not treat `text` as a new sentence; they stay as written.
+    public func correct(_ text: String, sentenceStart: String = "", rewrite: Rewrite) async throws -> String {
         let prefix = Self.prefix(language: language)
+        var lead = sentenceStart
         var lines: [String] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
             var corrected = ""
@@ -36,21 +38,24 @@ public struct ExampleProofreader: Sendable {
                     corrected += chunk
                     continue
                 }
-                let output = try await rewrite(prefix + "Text: \(core)\nFixed:", " " + core, core.count + 32)
+                let written = Self.leadTrimmed(lead)
+                let gap = written.isEmpty || lead.last?.isWhitespace == true || chunk.first?.isWhitespace == true ? " " : ""
+                let output = try await rewrite(
+                    prefix + "Text: \(written)\(written.isEmpty ? "" : gap)\(core)\nFixed:\(written.isEmpty ? "" : " " + written)",
+                    gap + core, core.count + 32
+                )
+                lead = ""
                 corrected += Self.keepsCorrecting(core, output: output) ? Proofread(original: chunk, modelOutput: output).corrected : chunk
             }
             lines.append(corrected)
+            lead = ""
         }
-        let corrected = lines.joined(separator: "\n")
-        return continuesSentence ? Self.keepingFirstLetterCase(of: text, in: corrected) : corrected
+        return lines.joined(separator: "\n")
     }
 
-    /// The examples are whole sentences, so the model capitalizes the first word of a text that starts mid-sentence.
-    static func keepingFirstLetterCase(of original: String, in corrected: String) -> String {
-        guard let first = original.first(where: \.isLetter), first.isLowercase,
-              let index = corrected.firstIndex(where: \.isLetter), corrected[index].isUppercase,
-              corrected[index...].prefix(while: \.isLetter) != "I" else { return corrected }
-        return corrected.replacingCharacters(in: index...index, with: corrected[index].lowercased())
+    /// The sentence start without the whitespace at either end.
+    private static func leadTrimmed(_ lead: String) -> String {
+        lead.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Past about 700 characters on one line the model stopped copying it (`gw-eval --proofread --base`).

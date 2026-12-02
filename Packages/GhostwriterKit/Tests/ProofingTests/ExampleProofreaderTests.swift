@@ -42,12 +42,29 @@ import Testing
             == "We met on Monday and talked about the budget for next year.")
     }
 
-    @Test func aTextThatContinuesASentenceKeepsItsFirstLetterLowercase() async throws {
+    @Test func aTextMidSentenceIsRewrittenAfterTheSentenceStart() async throws {
         let proofreader = try #require(ExampleProofreader(language: "en"))
-        let capitalized: ExampleProofreader.Rewrite = { _, draft, _ in draft == " dont know why." ? " Don't know why." : " I'm sure." }
-        #expect(try await proofreader.correct("dont know why.", continuesSentence: true, rewrite: capitalized) == "don't know why.")
-        #expect(try await proofreader.correct("dont know why.", rewrite: capitalized) == "Don't know why.")
-        #expect(try await proofreader.correct("i'm sure.", continuesSentence: true, rewrite: capitalized) == "I'm sure.")
+        let calls = Mutex<[(prompt: String, draft: String)]>([])
+        let corrected = try await proofreader.correct("dont know why.\nok then", sentenceStart: "I really ") { prompt, draft, _ in
+            calls.withLock { $0.append((prompt, draft)) }
+            return draft.replacingOccurrences(of: "dont", with: "don't")
+        }
+        #expect(corrected == "don't know why.\nok then")
+        let made = calls.withLock { $0 }
+        #expect(made.count == 2)
+        #expect(made[0].prompt.hasSuffix("Text: I really dont know why.\nFixed: I really"))
+        #expect(made[0].draft == " dont know why.")
+        #expect(made[1].prompt.hasSuffix("Text: ok then\nFixed:"))
+        #expect(made[1].draft == " ok then")
+    }
+
+    @Test func aSelectionStartingMidWordContinuesTheWord() async throws {
+        let prompts = Mutex<[String]>([])
+        _ = try await #require(ExampleProofreader(language: "en")).correct("lly good", sentenceStart: "It is rea") { prompt, draft, _ in
+            prompts.withLock { $0.append(prompt + draft) }
+            return draft
+        }
+        #expect(prompts.withLock { $0 } == [ExampleProofreader.prefix(language: "en") + "Text: It is really good\nFixed: It is really good"])
     }
 
     @Test func aLongLineIsRewrittenAFewSentencesAtATime() async throws {
@@ -62,5 +79,17 @@ import Testing
         let made = drafts.withLock { $0 }
         #expect(made.count > 1)
         #expect(made.allSatisfy { $0.count <= ExampleProofreader.chunkLimit + 1 })
+    }
+
+    @Test func theSuggestionModelProposesInItsLanguagesWithOrWithoutApplesModel() throws {
+        let french = try #require(ExampleProofreader(language: "fr"))
+        for apple in [true, false] {
+            #expect(FixProposer(language: "fr", suggestionModelReady: true, appleModelAvailable: apple) == .suggestionModel(french))
+        }
+        #expect(FixProposer(language: "ja", suggestionModelReady: true, appleModelAvailable: true) == .apple)
+        #expect(FixProposer(language: "ja", suggestionModelReady: true, appleModelAvailable: false) == FixProposer.none)
+        #expect(FixProposer(language: "fr", suggestionModelReady: false, appleModelAvailable: true) == .apple)
+        #expect(FixProposer(language: nil, suggestionModelReady: false, appleModelAvailable: false) == FixProposer.none)
+        #expect(FixProposer(language: "en", suggestionModelReady: true, appleModelAvailable: false).runsOnTheScoringModel)
     }
 }
