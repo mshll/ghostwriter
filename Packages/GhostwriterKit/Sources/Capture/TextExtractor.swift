@@ -12,6 +12,8 @@ struct ExtractedText {
     var selected: String
     var after: String
     var totalLength: Int
+    var beforeIsCut: Bool
+    var afterIsCut: Bool
     var path: ReadDiagnostics.TextPath
     var location: Location
 
@@ -113,6 +115,8 @@ enum TextExtractor {
             selected: selected.length <= FieldReader.selectionLimit ? clean(selected as String) : "",
             after: clean(after.substring(to: afterLength), cutAtEnd: afterLength < after.length || end.isCut),
             totalLength: total ?? before.length + selected.length + after.length,
+            beforeIsCut: beforeStart > 0 || start.isCut,
+            afterIsCut: afterLength < after.length || end.isCut,
             path: .textMarker,
             location: .markers(selectionStart: selectionStart, selectionEnd: selectionEnd)
         )
@@ -153,6 +157,8 @@ enum TextExtractor {
             selected: "",
             after: clean(after as String, cutAtEnd: end < count),
             totalLength: count,
+            beforeIsCut: start > 0,
+            afterIsCut: end < count,
             path: .stringForRange,
             location: .range(selection)
         )
@@ -174,6 +180,8 @@ enum TextExtractor {
             selected: clean(selected),
             after: clean(after, cutAtEnd: afterEnd < total),
             totalLength: total,
+            beforeIsCut: beforeStart > 0,
+            afterIsCut: afterEnd < total,
             path: path,
             location: .range(selection)
         )

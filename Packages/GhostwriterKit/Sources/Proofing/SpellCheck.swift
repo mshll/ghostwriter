@@ -57,6 +57,26 @@ public enum SpellCheck {
             .compactMap { check($0, in: characters, language: language) }
     }
 
+    /// Every misspelled word in `text`.
+    public static func misspellings(in text: String, language: String?) -> [Misspelling] {
+        let characters = Array(text)
+        return tokens(in: characters).compactMap { check($0, in: characters, language: language) }
+    }
+
+    /// Every misspelled word, replaced by the guess the model finds most likely in its place.
+    public static func proposedEdits(
+        in text: String, language: String?, textAfterLimit: Int = EditVerifier.defaultTextAfter, score: EditVerifier.Score
+    ) async throws -> [ScoredEdit] {
+        let characters = Array(text)
+        let words = misspellings(in: text, language: language).map { misspelling in
+            let end = characters.count - misspelling.distanceFromEnd
+            return EditVerifier.Candidates(
+                range: (end - misspelling.word.count)..<end, replacements: Array(misspelling.guesses.prefix(TypoJudge.scoredGuesses))
+            )
+        }
+        return try await EditVerifier.best(of: words, in: characters, textAfterLimit: textAfterLimit, score: score)
+    }
+
     struct Token: Equatable {
         var start: Int
         var end: Int

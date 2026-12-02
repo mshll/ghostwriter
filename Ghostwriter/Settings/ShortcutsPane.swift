@@ -100,7 +100,7 @@ enum ShortcutsSetting: SettingKey {
         case .suggestNow: SettingText("Suggest now", subtitle: "For fields where suggestions don\u{2019}t start on their own.", keywords: global)
         case .longDraft: SettingText("Write a longer draft", subtitle: "Continues with a sentence or a paragraph.", keywords: global)
         case .selectionActions: SettingText("Actions for selected text", keywords: global)
-        case .proofread: SettingText("Proofread", subtitle: "Fixes the selection, or the paragraph before the cursor. Press it again to undo.", keywords: global + ["typo", "spelling", "grammar"])
+        case .proofread: SettingText("Proofread", subtitle: "Fixes the selection, or the text around the cursor. Press it again to undo.", keywords: global + ["typo", "spelling", "grammar"])
         case .restoreDefaults: SettingText("Restore defaults", subtitle: "Puts every key and shortcut on this page back.", keywords: ["reset"])
         }
     }

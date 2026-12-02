@@ -24,7 +24,11 @@ final class CompletionCoordinator {
     private static let contextReloadAge: Duration = .seconds(10)
     private static let biasStrengths: [Double] = [0, 0.5, 1, 1.5, 2, 3]
     private static let exampleLimits = [0, 1, 2, 2, 3, 4]
-    private static let proofreadLimit = 3000
+    private static let proofreadSelectionLimit = 3000
+    /// A proofread of 600 characters took 4.4 to 7.9 s (`gw-eval --proofread --latency-only`); time grows with length.
+    private static let proofreadAroundCaretLimit = 600
+    /// Web apps read the pasteboard well after Command-V, so the next paste waits.
+    private static let pasteSettle: Duration = .milliseconds(150)
     private static let noticeDuration: Duration = .seconds(4)
     private static let autoFixUndoWindow: Duration = .seconds(5)
     private static let knownWordSessions = 3
@@ -81,12 +85,13 @@ final class CompletionCoordinator {
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
-    private var lastProofread: (field: FieldID, result: Proofread)?
+    private var lastProofread: (field: FieldID, correction: Correction)?
     private var notice: Task<Void, Never>?
     private let typoJudge = TypoJudge()
     private var typoCheck: Task<Void, Never>?
     private var autoFixUndo: (field: FieldID, edit: Proofread, word: String, expiry: Task<Void, Never>)?
     private var lastProofreadPrewarm: ContinuousClock.Instant?
+    private var proofreadTap = ModifierTapRecognizer(key: nil)
     private var workspaceObserver: (any NSObjectProtocol)?
 
     init(preferences: Preferences, appState: AppState, services: AppServices, selectionActions: SelectionActionsController) {
@@ -108,6 +113,7 @@ final class CompletionCoordinator {
         appActivated(NSWorkspace.shared.frontmostApplication.map(Self.identity))
         keys.onKey = { [weak self] event in self?.handleKey(event) }
         keys.onPointer = { [weak self] isClick in self?.pointerMoved(isClick: isClick) }
+        keys.onModifiers = { [weak self] change in self?.modifiersChanged(change) }
         power.onChange = { [weak self] in self?.models.reconcile() }
         models.onReady = { [weak self] in self?.restageAfterLoad() }
         BackgroundSampling.isAllowed = { [weak self] in self?.preferences.ocrEnabled ?? false }
@@ -148,7 +154,7 @@ final class CompletionCoordinator {
         withObservationTracking {
             setShortcut(.longDraft, enabled: preferences.draftEnabled)
             setShortcut(.selectionActions, enabled: preferences.selectionActionsEnabled && appState.foundationModelsUnavailableReason == nil)
-            setShortcut(.proofread, enabled: preferences.proofreadEnabled && appState.foundationModelsUnavailableReason == nil)
+            setShortcut(.proofread, enabled: preferences.proofreadEnabled)
         } onChange: { [weak self] in
             Task { @MainActor in self?.followFeatureShortcuts() }
         }
@@ -304,7 +310,7 @@ final class CompletionCoordinator {
         if preferences.midLineEnabled {
             overlay.prepareBackground(for: snapshot)
         }
-        prewarmProofreading()
+        prewarmProofreading(for: snapshot)
     }
 
     private func leaveField() {
@@ -482,6 +488,7 @@ final class CompletionCoordinator {
     private func handleKey(_ event: KeyEvent) {
         let signpost = Self.signposter.beginInterval("Key")
         defer { Self.signposter.endInterval("Key", signpost) }
+        proofreadTap.interrupt(keyCode: event.keyCode)
         let pressed = HotKey(keyCode: event.keyCode, modifierFlags: NSEvent.ModifierFlags(rawValue: event.modifiers))
         guard !registeredKeys.contains(pressed) else { return }
         pointerMovedLast = false
@@ -600,6 +607,7 @@ final class CompletionCoordinator {
 
     private func pointerMoved(isClick: Bool) {
         pointerMovedLast = true
+        proofreadTap.interrupt()
         // A click commits what an input method composes; a scroll leaves it.
         if isClick { keyComposition.end() }
         clearAutoFixUndo()
@@ -1448,11 +1456,20 @@ final class CompletionCoordinator {
         registeredKeys.remove(.deleteBackward)
     }
 
-    private func prewarmProofreading() {
+    private func prewarmProofreading(for snapshot: FieldSnapshot) {
         guard preferences.proofreadEnabled, appState.foundationModelsUnavailableReason == nil,
-              lastProofreadPrewarm.map({ ContinuousClock.now - $0 > Self.proofreadPrewarmInterval }) ?? true else { return }
+              lastProofreadPrewarm.map({ ContinuousClock.now - $0 > Self.proofreadPrewarmInterval }) ?? true,
+              proofreadUsesAppleModel(in: snapshot) else { return }
         lastProofreadPrewarm = .now
         services.assistant.prewarm()
+    }
+
+    /// Whether a proofread in this field would get its fixes from Apple's model. An empty field goes by the user's
+    /// preferred languages.
+    private func proofreadUsesAppleModel(in snapshot: FieldSnapshot) -> Bool {
+        let ready = if case .ready = appState.modelStatus { true } else { false }
+        let languages = LanguageDetector.language(ofTextBefore: snapshot.textBefore + snapshot.textAfter).map { [$0] } ?? Locale.preferredLanguages
+        return languages.contains { FixProposer(language: $0, suggestionModelReady: ready, appleModelAvailable: true) == .apple }
     }
 
     // MARK: Emoji
@@ -1543,7 +1560,7 @@ final class CompletionCoordinator {
         enqueueInsertion {
             await TextInserter.deleteBackward(count: match.triggerLength, in: pid)
             await TextInserter.insert(expansion.text, into: pid, mode: mode)
-            await TextInserter.moveCaretLeft(count: expansion.cursorOffsetFromEnd, in: pid)
+            await TextInserter.moveCaret(by: -expansion.cursorOffsetFromEnd, in: pid)
         }
         recorder.inserted(expansion.text, into: snapshot.id, after: String(snapshot.textBefore.dropLast(match.triggerLength)))
         recordAcceptance(of: expansion.text, kind: .snippet, bundleID: snapshot.app.bundleID)
@@ -1649,22 +1666,34 @@ final class CompletionCoordinator {
 
     // MARK: Proofreading
 
-    private func proofread() {
+    private func modifiersChanged(_ change: ModifierChange) {
+        guard !SecureInput.isEnabled else {
+            proofreadTap.interrupt()
+            return
+        }
+        proofreadTap.key = preferences.proofreadEnabled && preferences.proofreadsOnTap ? preferences.proofreadTapKey : nil
+        if proofreadTap.handle(change) { proofread(byTap: true) }
+    }
+
+    /// A tap of a modifier key on its own is often not meant as a proofread, so it does not beep when there is
+    /// nothing to proofread.
+    private func proofread(byTap: Bool = false) {
         guard preferences.proofreadEnabled, proofreading == nil else { return }
         proofreading = Task { [weak self, tracker] in
             defer { self?.proofreading = nil }
             guard let snapshot = await tracker.snapshot() else {
-                NSSound.beep()
+                if !byTap { NSSound.beep() }
                 return
             }
-            await self?.proofread(snapshot)
+            await self?.proofread(snapshot, byTap: byTap)
         }
     }
 
-    private func proofread(_ snapshot: FieldSnapshot) async {
+    private func proofread(_ snapshot: FieldSnapshot, byTap: Bool) async {
         let undo = lastProofread.flatMap { last in
-            last.field == snapshot.id && snapshot.selectedText.isEmpty && snapshot.textBefore.hasSuffix(last.result.corrected)
-                ? last.result.reverted : nil
+            last.field == snapshot.id
+                ? last.correction.undo(textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText)
+                : nil
         }
         lastProofread = nil
         if field?.id != snapshot.id { focusMoved(to: snapshot) }
@@ -1674,26 +1703,44 @@ final class CompletionCoordinator {
         cancelGeneration()
         if let undo {
             guard await keysReleased(in: snapshot) else { return }
-            apply(undo, in: snapshot)
+            guard await perform(undo.steps, on: undo.text, caret: undo.caret, collapsingSelection: false, in: snapshot) else { return }
             showNotice("↩ Restored", in: snapshot)
             return
         }
-        let replacesSelection = !snapshot.selectedText.isEmpty
-        let text = replacesSelection ? snapshot.selectedText : Self.paragraph(before: snapshot.textBefore)
-        guard text.contains(where: \.isLetter) else {
-            NSSound.beep()
-            return
-        }
-        guard text.count <= Self.proofreadLimit else {
+        guard let scope = CorrectionScope.resolve(
+            textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText,
+            limit: snapshot.selectedText.isEmpty ? Self.proofreadAroundCaretLimit : Self.proofreadSelectionLimit, cutBefore: snapshot.textBeforeIsCut,
+            cutAfter: snapshot.textAfterIsCut
+        ) else {
             showNotice("Too long to proofread. Select a shorter part.", in: snapshot)
             return
         }
+        guard scope.text.contains(where: \.isLetter) else {
+            if !byTap { NSSound.beep() }
+            return
+        }
+        let language = LanguageDetector.language(ofTextBefore: scope.text)
+        let score = await correctionScorer()
+        let proposer = FixProposer(
+            language: language, suggestionModelReady: score != nil, appleModelAvailable: appState.foundationModelsUnavailableReason == nil
+        )
+        let propose: Corrector.Propose? = switch proposer {
+        case .suggestionModel(let proofreader): exampleProposer(proofreader, sentenceStart: scope.sentenceStart)
+        case .apple: appleProposer()
+        case .none: nil
+        }
+        guard propose != nil || score != nil else {
+            showNotice("Proofreading needs the suggestion model.", detail: appState.foundationModelsUnavailableReason, in: snapshot)
+            return
+        }
         showNotice("Proofreading…", busy: true, in: snapshot, for: nil)
-        var output = text
+        let outcome: Corrector.Outcome
         do {
-            for try await partial in services.assistant.run(.fixGrammar, on: text) {
-                output = partial
-            }
+            outcome = try await Corrector().corrections(
+                in: scope.text, language: language, propose: propose, score: score,
+                ignoredWords: Set(preferences.ignoredTypoWords), isKnownWord: { [weak self] word in await self?.isKnownWord(word) ?? false },
+                proposesFirst: proposer.runsOnTheScoringModel, sentenceStart: scope.sentenceStart
+            )
         } catch is CancellationError {
             hideNotice()
             return
@@ -1703,37 +1750,206 @@ final class CompletionCoordinator {
             return
         }
         guard !Task.isCancelled, let latest = await tracker.snapshot(), latest.id == snapshot.id,
-              latest.textBefore == snapshot.textBefore, latest.selectedText == snapshot.selectedText else {
+              latest.textBefore == snapshot.textBefore, latest.textAfter == snapshot.textAfter,
+              latest.selectedText == snapshot.selectedText else {
             Self.log.info("Proofread skipped: the field changed")
             hideNotice()
             return
         }
-        let result = Proofread(original: text, modelOutput: output)
-        guard !result.isUnchanged else {
-            showNotice("✓ No errors", in: latest)
-            return
+        if let error = outcome.proposerError {
+            Self.log.info("Proofread without a rewrite to propose edits: \(error.localizedDescription, privacy: .public)")
         }
-        guard !result.rewritesTooMuch else {
-            Self.log.info("Proofread skipped: the model rewrote the text")
-            showNotice("Not applied: the result rewrote your text", in: latest)
+        Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public) with \(proposer.description, privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
+        guard !outcome.edits.isEmpty else {
+            if propose != nil, outcome.proposerError == nil {
+                showNotice("✓ No errors", in: latest)
+            } else if score != nil {
+                showNotice("✓ No spelling errors", detail: outcome.proposerError?.localizedDescription, in: latest)
+            } else {
+                showNotice(outcome.proposerError?.localizedDescription ?? "✓ No errors", in: latest)
+            }
             return
         }
         guard await keysReleased(in: latest) else { return }
-        if replacesSelection {
-            let corrected = result.corrected
-            let mode = insertionMode(for: corrected, in: latest)
-            enqueueInsertion { await TextInserter.insert(corrected, into: latest.app.pid, mode: mode) }
-            recorder.inserted(corrected, into: latest.id, after: latest.textBefore)
-        } else {
-            apply(result, in: latest)
-            recordCorrection(result, in: latest)
-        }
-        lastProofread = (latest.id, result)
-        recordAcceptance(of: result.changes.map(\.new).joined(separator: " "), kind: .typo, bundleID: latest.app.bundleID)
-        await insertion?.value
+        let correction = Correction(scope: scope, edits: outcome.edits)
+        let applied = await perform(
+            EditPlan.steps(for: outcome.edits, caret: scope.caret), on: scope.text, caret: scope.caret,
+            collapsingSelection: scope.isSelection, in: latest
+        )
+        guard applied else { return }
+        record(correction, in: latest)
+        lastProofread = (latest.id, correction)
+        recordAcceptance(of: outcome.edits.map(\.replacement).joined(separator: " "), kind: .typo, bundleID: latest.app.bundleID)
         let after = await tracker.snapshot() ?? latest
-        let undoHint = KeyboardShortcuts.getShortcut(for: .proofread).map { "\($0) undo" }
-        showNotice(Self.summary(of: result), detail: undoHint, in: after)
+        showNotice(Self.summary(of: outcome.edits), detail: proofreadUndoHint, in: after)
+    }
+
+    private func exampleProposer(_ proofreader: ExampleProofreader, sentenceStart: String) -> Corrector.Propose {
+        let engine = services.engine
+        return { text in
+            try await proofreader.correct(text, sentenceStart: sentenceStart) { prompt, draft, maxTokens in
+                try await engine.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens).text
+            }
+        }
+    }
+
+    private func appleProposer() -> Corrector.Propose {
+        let assistant = services.assistant
+        return { text in
+            var output = text
+            for try await partial in assistant.run(.fixGrammar, on: text) { output = partial }
+            return output
+        }
+    }
+
+    /// Scores raw text, without the suggestion prompt's header: edits are judged on the words alone.
+    private func correctionScorer() async -> EditVerifier.Score? {
+        guard case .ready = appState.modelStatus else { return nil }
+        let engine = services.engine
+        return { before, continuation in
+            let scored = try await engine.score(prompt: before, continuation: continuation)
+            guard scored.characters > 0 else { throw UnscoredContinuation() }
+            return scored.logprob
+        }
+    }
+
+    private var proofreadUndoHint: String? {
+        if preferences.proofreadsOnTap { return "\(preferences.proofreadTapKey.displayName) undo" }
+        return KeyboardShortcuts.getShortcut(for: .proofread).map { "\($0) undo" }
+    }
+
+    /// Marks the corrected text before the caret, from the first corrected word, as inserted, so it is not saved
+    /// as writing.
+    private func record(_ correction: Correction, in snapshot: FieldSnapshot) {
+        guard let first = correction.edits.first, first.range.lowerBound < correction.scope.caret else { return }
+        let corrected = Array(correction.corrected)
+        let outside = snapshot.selectedText.isEmpty ? snapshot.textBefore.dropLast(correction.scope.caret) : Substring(snapshot.textBefore)
+        recorder.inserted(
+            String(corrected[first.range.lowerBound..<correction.caretAfter]), into: snapshot.id,
+            after: String(outside) + String(corrected[..<first.range.lowerBound])
+        )
+    }
+
+    /// Moves and selects through Accessibility where the app reports the field's text at the same offsets and the
+    /// selection back as set, since arrow keys take a few milliseconds per character; otherwise with arrow keys,
+    /// except in right-to-left text, where they move visually. Typed text and Accessibility travel separately, so
+    /// each change must reach the caret before the next selection, and a paste must be read before the next one.
+    /// Before each replacement the selection must hold the expected word, or the rest is left undone. In a
+    /// terminal Shift-Left moves the cursor instead of selecting, so the word is deleted instead. A selection
+    /// collapses to its end first, where the plan's caret starts. False when it stopped.
+    private func perform(
+        _ steps: [EditStep], on text: String, caret: Int, collapsingSelection: Bool, in snapshot: FieldSnapshot
+    ) async -> Bool {
+        let pid = snapshot.app.pid
+        let mode = rule(for: snapshot).insertionMode ?? .standard
+        let isTerminal = snapshot.kind == .terminal
+        let arrowsAreSafe = snapshot.direction != .rightToLeft && !Self.hasRightToLeftLetters(text)
+        let placed = EditPlayback.place(steps, in: text, caret: caret)
+        let caretUTF16 = EditPlayback.utf16Offset(caret, in: text)
+        let textUTF16 = text.utf16.count
+        var completed = false
+        enqueueInsertion { [weak self] in
+            var position = caretUTF16
+            var selection = isTerminal ? nil : FocusedSelection.range(in: pid)
+            if collapsingSelection {
+                if let range = selection, !range.isEmpty, FocusedSelection.select(range.upperBound..<range.upperBound, in: pid) {
+                    selection = range.upperBound..<range.upperBound
+                } else if arrowsAreSafe {
+                    await TextInserter.moveCaret(by: 1, in: pid)
+                    selection = isTerminal ? nil : FocusedSelection.range(in: pid)
+                } else {
+                    self?.stopEditing("right-to-left text in an app that does not let its selection be set", notice: Self.rightToLeftNotice)
+                    return
+                }
+            }
+            var base = selection.flatMap { range -> Int? in
+                let start = range.lowerBound - position
+                guard range.isEmpty, start >= 0, FocusedSelection.text(in: start..<(start + textUTF16), of: pid) == text else { return nil }
+                return start
+            }
+            guard base != nil || arrowsAreSafe else {
+                self?.stopEditing("right-to-left text in an app that does not let its selection be set", notice: Self.rightToLeftNotice)
+                return
+            }
+            var deleted = false
+            /// True when Accessibility set the range; false when it left the caret where it was, for arrow keys.
+            func select(_ range: Range<Int>) -> Bool? {
+                guard let start = base else { return false }
+                if FocusedSelection.select((start + range.lowerBound)..<(start + range.upperBound), in: pid) { return true }
+                base = nil
+                guard arrowsAreSafe else { return nil }
+                return FocusedSelection.range(in: pid) == (start + position)..<(start + position) ? false : nil
+            }
+            func settle(at caret: Int, pasted: Bool) async -> Bool {
+                defer { position = caret }
+                guard let start = base else {
+                    guard pasted else { return true }
+                    do {
+                        try await Task.sleep(for: Self.pasteSettle)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+                return await FocusedSelection.waitForCaret(at: start + caret, in: pid)
+            }
+            for step in placed {
+                switch step {
+                case .moveCaret(let offset, let target):
+                    guard let moved = select(target..<target) else {
+                        self?.stopEditing("the caret went elsewhere")
+                        return
+                    }
+                    if !moved { await TextInserter.moveCaret(by: offset, in: pid) }
+                    position = target
+                case .select(let count, _, _) where isTerminal:
+                    await TextInserter.deleteBackward(count: count, in: pid)
+                    deleted = true
+                case .select(let count, let range, let expected):
+                    guard let selected = select(range) else {
+                        self?.stopEditing("the caret went elsewhere")
+                        return
+                    }
+                    if !selected { await TextInserter.selectBackward(count: count, in: pid) }
+                    guard await FocusedSelection.waitForSelectedText(expected, in: pid) else {
+                        self?.stopEditing("the selection did not hold the word")
+                        return
+                    }
+                case .insert(let replacement, let caret):
+                    let pastes = replacement.contains(where: \.isNewline) || mode == .paste
+                    await TextInserter.insert(replacement, into: pid, mode: pastes ? .paste : mode)
+                    deleted = false
+                    guard await settle(at: caret, pasted: pastes || base == nil) else {
+                        self?.stopEditing("the typed text did not arrive")
+                        return
+                    }
+                case .deleteBackward(let caret):
+                    if !deleted { await TextInserter.deleteBackward(count: 1, in: pid) }
+                    deleted = false
+                    guard await settle(at: caret, pasted: false) else {
+                        self?.stopEditing("the deletion did not arrive")
+                        return
+                    }
+                }
+            }
+            completed = true
+        }
+        await insertion?.value
+        return completed
+    }
+
+    private static func hasRightToLeftLetters(_ text: String) -> Bool {
+        text.unicodeScalars.contains {
+            (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFDFF).contains($0.value) || (0xFE70...0xFEFF).contains($0.value)
+        }
+    }
+
+    private static let rightToLeftNotice = "Can't fix right-to-left text in place in this app"
+
+    private func stopEditing(_ reason: String, notice: String = "Stopped: the text changed") {
+        Self.log.info("Proofread stopped: \(reason, privacy: .public)")
+        lastProofread = nil
+        if let field { showNotice(notice, in: field) }
     }
 
     private func keysReleased(in snapshot: FieldSnapshot) async -> Bool {
@@ -1765,16 +1981,8 @@ final class CompletionCoordinator {
         text.contains(where: \.isNewline) || text.count > 200 ? .paste : rule(for: snapshot).insertionMode ?? .standard
     }
 
-    private static func summary(of result: Proofread) -> String {
-        switch result.changes.count {
-        case 0: "✓ Fixed spacing"
-        case 1: "✓ 1 fix"
-        case let count: "✓ \(count) fixes"
-        }
-    }
-
-    private static func paragraph(before text: String) -> String {
-        String(text.split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
+    private static func summary(of edits: [TextEdit]) -> String {
+        edits.count == 1 ? "✓ 1 fix" : "✓ \(edits.count) fixes"
     }
 
     private func showNotice(

@@ -11,6 +11,7 @@ public final class KeyMonitor {
     public var onKey: ((KeyEvent) -> Void)?
     /// A click or a scroll. `isClick` is false for a scroll.
     public var onPointer: ((_ isClick: Bool) -> Void)?
+    public var onModifiers: ((ModifierChange) -> Void)?
 
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
@@ -25,7 +26,7 @@ public final class KeyMonitor {
     @discardableResult
     public func start() -> Bool {
         if tap != nil { return true }
-        let mask = CGEventMask(1) << CGEventType.keyDown.rawValue
+        let mask = CGEventMask(1) << CGEventType.keyDown.rawValue | CGEventMask(1) << CGEventType.flagsChanged.rawValue
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -69,7 +70,11 @@ public final class KeyMonitor {
         pointerMonitor = nil
     }
 
-    fileprivate func handle(_ type: CGEventType, key: KeyEvent?) {
+    fileprivate func handle(_ type: CGEventType, key: KeyEvent?, modifiers: ModifierChange?) {
+        if let modifiers {
+            onModifiers?(modifiers)
+            return
+        }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             log.notice("Key tap disabled by the system (type \(type.rawValue)); re-enabling")
@@ -89,9 +94,17 @@ private func keyTapCallback(
     if let userInfo {
         let monitor = Unmanaged<KeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
         let key = type == .keyDown ? KeyEvent(event) : nil
-        MainActor.assumeIsolated { monitor.handle(type, key: key) }
+        let modifiers = type == .flagsChanged ? ModifierChange(event) : nil
+        MainActor.assumeIsolated { monitor.handle(type, key: key, modifiers: modifiers) }
     }
     return Unmanaged.passUnretained(event)
+}
+
+extension ModifierChange {
+    init?(_ event: CGEvent) {
+        guard event.getIntegerValueField(.eventSourceUserData) != EventMarker.userData else { return nil }
+        self.init(keyCode: UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)), flags: event.flags)
+    }
 }
 
 extension KeyEvent {

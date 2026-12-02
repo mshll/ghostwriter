@@ -1,4 +1,5 @@
 import Foundation
+import Proofing
 import GWCore
 import Inference
 import Memory
@@ -17,6 +18,14 @@ struct Options {
     var topK = 20
     var maxWords = CompletionLength.medium.maxWords
     var json: URL?
+    var proposerCache: URL?
+    var verifyContext: Double? = 0
+    var latencyOnly = false
+    /// Proofread with the base model too: none, `quick` (only its own output), or `full` (checked like the others).
+    var baseProposer = BaseProposerMode.none
+    var baseCache: URL?
+    var lookahead = 32
+    var textAfter = EditVerifier.defaultTextAfter
     var limit: Int?
     var verbose = false
     var warm = true
@@ -75,7 +84,9 @@ struct Options {
                        (real-time typing while the screen text lands: how long keystrokes wait for a matching suggestion)
                gw-eval --typos <jsonl> [--model <gguf>] [--limit N] [--verbose] [--json out.json]
                        (spell checker and model judge on word rows of eval/data/typos.jsonl: offers, auto-fixes, false flags)
-               gw-eval --proofread <jsonl> [--limit N] [--verbose] [--json out.json]   (fix grammar with Apple's on-device model on sentence rows)
+               gw-eval --proofread <jsonl> [--model <gguf>] [--limit N] [--verbose] [--json out.json] [--proposer-cache cache.json] [--verify-context none|<margin> (0)] [--latency-only] [--text-after N (120)]
+                       [--base quick|full] [--base-cache cache.json] [--lookahead N (32)]
+                       (proofread eval/data/proofread.jsonl: Apple's on-device model, spell checker guesses, each checked edit by edit with the model)
                gw-eval --decode-curve --set <jsonl> [--limit N (3)] [--curve-tokens N (16)] [--curve-repeats N (9)]
                        (GPU decode time by batch size after each row's prompt)
                gw-eval --first-request --set <jsonl> [--limit N (5)] [--warm-up] [--staged]
@@ -108,6 +119,23 @@ struct Options {
             case "--top-k": options.topK = try number(flag)
             case "--max-words": maxWords = try number(flag)
             case "--json": options.json = URL(filePath: try value(flag))
+            case "--proposer-cache": options.proposerCache = URL(filePath: try value(flag))
+            case "--latency-only": options.latencyOnly = true
+            case "--base":
+                let name = try value(flag)
+                guard let mode = BaseProposerMode(rawValue: name) else { throw UsageError("--base takes quick or full") }
+                options.baseProposer = mode
+            case "--base-cache": options.baseCache = URL(filePath: try value(flag))
+            case "--lookahead": options.lookahead = try number(flag)
+            case "--text-after": options.textAfter = try number(flag)
+            case "--verify-context":
+                let text = try value(flag)
+                if text == "none" {
+                    options.verifyContext = nil
+                } else {
+                    guard let margin = Double(text) else { throw UsageError("--verify-context takes none or a margin") }
+                    options.verifyContext = margin
+                }
             case "--limit": options.limit = try number(flag)
             case "--verbose": options.verbose = true
             case "--no-warm": options.warm = false

@@ -80,6 +80,9 @@ public struct FieldSnapshot: Sendable, Hashable {
     public var composingLength: Int?
     /// The width of one column of a terminal's character grid.
     public var cellWidth: CGFloat?
+    /// The field holds more text before or after what was read: the read text starts or ends inside a paragraph.
+    public var textBeforeIsCut = false
+    public var textAfterIsCut = false
 
     public init(
         id: FieldID,

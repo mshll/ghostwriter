@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import GWCore
 import Inference
+import Input
 
 /// A plain-text summary for bug reports: the Mac, the app's state and its settings. Never any text the user wrote.
 enum Diagnostics {
@@ -27,7 +28,7 @@ enum Diagnostics {
             Personalization: learning \(onOff(preferences.recordWriting)), strength \(preferences.personalizationStrength)
             Battery: on demand \(onOff(preferences.batteryOnDemandOnly)), shorter \(onOff(preferences.batteryShorterCompletions)), \
             smaller model \(onOff(preferences.batterySmallerModel))
-            Selection actions: \(onOff(preferences.selectionActionsEnabled)), proofread \(onOff(preferences.proofreadEnabled)), Apple Intelligence \(WritingAssistant.isAvailable ? "available" : "unavailable")
+            Selection actions: \(onOff(preferences.selectionActionsEnabled)), proofread \(onOff(preferences.proofreadEnabled)) (tap \(preferences.proofreadsOnTap ? preferences.proofreadTapKey.rawValue : "off")), Apple Intelligence \(WritingAssistant.isAvailable ? "available" : "unavailable")
             Database: \(appState.databaseError == nil ? "ok" : "unavailable")
             """
     }
