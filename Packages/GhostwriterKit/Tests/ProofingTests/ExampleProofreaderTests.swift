@@ -9,9 +9,7 @@ import Testing
         #expect(ExampleProofreader(language: "ja") == nil)
         #expect(ExampleProofreader(language: nil) == nil)
         #expect(ExampleProofreader(language: "en-GB")?.language == "en")
-        #expect(ExampleProofreader.covers("fr-CA"))
-        #expect(ExampleProofreader.covers("es_MX"))
-        #expect(!ExampleProofreader.covers("ja"))
+        #expect(ExampleProofreader(language: "es_MX")?.language == "es")
     }
 
     @Test func examplesStayInTheTextsLanguage() {
@@ -81,15 +79,17 @@ import Testing
         #expect(made.allSatisfy { $0.count <= ExampleProofreader.chunkLimit + 1 })
     }
 
-    @Test func theSuggestionModelProposesInItsLanguagesWithOrWithoutApplesModel() throws {
-        let french = try #require(ExampleProofreader(language: "fr"))
-        for apple in [true, false] {
-            #expect(FixProposer(language: "fr", suggestionModelReady: true, appleModelAvailable: apple) == .suggestionModel(french))
-        }
+    @Test func applesModelProposesWhereAvailableExceptInArabic() throws {
+        let arabic = try #require(ExampleProofreader(language: "ar"))
+        let french = try #require(ExampleProofreader(language: "fr-CA"))
+        #expect(FixProposer(language: "fr-CA", suggestionModelReady: true, appleModelAvailable: true) == .apple)
+        #expect(FixProposer(language: "ar", suggestionModelReady: true, appleModelAvailable: true) == .suggestionModel(arabic))
         #expect(FixProposer(language: "ja", suggestionModelReady: true, appleModelAvailable: true) == .apple)
+        #expect(FixProposer(language: "ar", suggestionModelReady: false, appleModelAvailable: true) == .apple)
+        #expect(FixProposer(language: "fr-CA", suggestionModelReady: true, appleModelAvailable: false) == .suggestionModel(french))
         #expect(FixProposer(language: "ja", suggestionModelReady: true, appleModelAvailable: false) == FixProposer.none)
-        #expect(FixProposer(language: "fr", suggestionModelReady: false, appleModelAvailable: true) == .apple)
         #expect(FixProposer(language: nil, suggestionModelReady: false, appleModelAvailable: false) == FixProposer.none)
-        #expect(FixProposer(language: "en", suggestionModelReady: true, appleModelAvailable: false).runsOnTheScoringModel)
+        #expect(FixProposer(language: "ar", suggestionModelReady: true, appleModelAvailable: true).runsOnTheScoringModel)
+        #expect(!FixProposer(language: "en", suggestionModelReady: true, appleModelAvailable: true).runsOnTheScoringModel)
     }
 }

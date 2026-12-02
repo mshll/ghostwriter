@@ -315,9 +315,11 @@ func appleProposer() -> Corrector.Propose {
     }
 }
 
-/// The app's proposer choice: the suggestion model where its examples cover the language, else Apple's model.
+/// The suggestion model where its examples cover the language, as when Apple's model is unavailable, else Apple's.
 func appProposer(engine: CompletionEngine, lookahead: Int, language: String?) -> (propose: Corrector.Propose, sharesEngine: Bool) {
-    guard let proofreader = ExampleProofreader(language: language) else { return (appleProposer(), false) }
+    guard case .suggestionModel(let proofreader) = FixProposer(language: language, suggestionModelReady: true, appleModelAvailable: false) else {
+        return (appleProposer(), false)
+    }
     return ({ text in
         try await proofreader.correct(text) { prompt, draft, maxTokens in
             try await engine.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens, lookahead: lookahead).text
@@ -386,7 +388,7 @@ func loadProofreadRows(from url: URL, limit: Int?) throws -> [ProofreadRow] {
 }
 
 /// Apple's model is slow to run over a whole set, so its outputs are kept next to the set and reused.
-private func proposeWithFoundationModels(_ rows: [ProofreadRow], options: Options) async throws -> [String: ProposedRow] {
+func proposeWithFoundationModels(_ rows: [ProofreadRow], options: Options) async throws -> [String: ProposedRow] {
     let cacheURL = options.proposerCache
     var cache: [String: ProposedRow] = [:]
     if let cacheURL, FileManager.default.fileExists(atPath: cacheURL.path) {
