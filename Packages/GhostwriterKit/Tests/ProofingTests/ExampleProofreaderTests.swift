@@ -9,6 +9,9 @@ import Testing
         #expect(ExampleProofreader(language: "ja") == nil)
         #expect(ExampleProofreader(language: nil) == nil)
         #expect(ExampleProofreader(language: "en-GB")?.language == "en")
+        #expect(ExampleProofreader.covers("fr-CA"))
+        #expect(ExampleProofreader.covers("es_MX"))
+        #expect(!ExampleProofreader.covers("ja"))
     }
 
     @Test func examplesStayInTheTextsLanguage() {

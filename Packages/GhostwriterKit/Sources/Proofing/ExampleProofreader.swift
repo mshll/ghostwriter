@@ -11,8 +11,17 @@ public struct ExampleProofreader: Sendable {
 
     /// Nil for a language without examples: examples in another language make the model translate.
     public init?(language: String?) {
-        guard let code = language.map({ String($0.prefix { $0 != "-" && $0 != "_" }) }), Self.examples[code] != nil else { return nil }
+        guard let code = language.map(Self.baseCode), Self.examples[code] != nil else { return nil }
         self.language = code
+    }
+
+    /// Whether the examples cover a language code such as "fr" or "fr-CA".
+    public static func covers(_ language: String) -> Bool {
+        examples[baseCode(language)] != nil
+    }
+
+    private static func baseCode(_ language: String) -> String {
+        String(language.prefix { $0 != "-" && $0 != "_" })
     }
 
     /// `continuesSentence`: the text starts after other words of its sentence, so its first letter keeps its case.

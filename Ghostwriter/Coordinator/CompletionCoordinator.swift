@@ -311,7 +311,7 @@ final class CompletionCoordinator {
         if preferences.midLineEnabled {
             overlay.prepareBackground(for: snapshot)
         }
-        prewarmProofreading()
+        prewarmProofreading(for: snapshot)
     }
 
     private func leaveField() {
@@ -1457,11 +1457,22 @@ final class CompletionCoordinator {
         registeredKeys.remove(.deleteBackward)
     }
 
-    private func prewarmProofreading() {
+    private func prewarmProofreading(for snapshot: FieldSnapshot) {
         guard preferences.proofreadEnabled, appState.foundationModelsUnavailableReason == nil,
+              !suggestionModelProposes(in: snapshot),
               lastProofreadPrewarm.map({ ContinuousClock.now - $0 > Self.proofreadPrewarmInterval }) ?? true else { return }
         lastProofreadPrewarm = .now
         services.assistant.prewarm()
+    }
+
+    /// Whether a proofread in this field would get its fixes from the suggestion model, leaving Apple's model unused.
+    /// An empty field goes by the user's preferred languages.
+    private func suggestionModelProposes(in snapshot: FieldSnapshot) -> Bool {
+        guard case .ready = appState.modelStatus else { return false }
+        if let language = LanguageDetector.language(ofTextBefore: snapshot.textBefore + snapshot.textAfter) {
+            return ExampleProofreader.covers(language)
+        }
+        return Locale.preferredLanguages.allSatisfy(ExampleProofreader.covers)
     }
 
     // MARK: Emoji
