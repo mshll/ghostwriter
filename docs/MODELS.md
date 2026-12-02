@@ -30,4 +30,4 @@ The files are importance-matrix quantizations from [mradermacher](https://huggin
 
 **Quantization.** The small gate tensors of Gemma 4 E-models break at 4 bits: a standard Q4_K_M of E4B loses much of its quality. Importance-matrix quantizations avoid this, which is why the catalog uses them.
 
-**Apple Foundation Models** saved 18% of keystrokes against 41% for Gemma 4 E2B. Its API gives no plain continuation mode, so it tends to answer the text instead of continuing it. Ghostwriter uses it only for actions on selected text, which are instructions by nature, and to proofread in languages where the suggestion model has no examples to proofread from.
+**Apple Foundation Models** saved 18% of keystrokes against 41% for Gemma 4 E2B. Its API gives no plain continuation mode, so it tends to answer the text instead of continuing it. Ghostwriter uses it only for actions on selected text, which are instructions by nature, and to propose a proofread's fixes in languages other than Arabic.

@@ -25,7 +25,7 @@ final class CompletionCoordinator {
     private static let biasStrengths: [Double] = [0, 0.5, 1, 1.5, 2, 3]
     private static let exampleLimits = [0, 1, 2, 2, 3, 4]
     private static let proofreadSelectionLimit = 3000
-    /// A proofread of 600 characters took 5.8 to 8.0 s (`gw-eval --proofread --latency-only`); time grows with length.
+    /// A proofread of 600 characters took 4.4 to 7.9 s (`gw-eval --proofread --latency-only`); time grows with length.
     private static let proofreadAroundCaretLimit = 600
     /// Web apps read the pasteboard well after Command-V, so the next paste waits.
     private static let pasteSettle: Duration = .milliseconds(150)
