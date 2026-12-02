@@ -272,6 +272,12 @@ final class Preferences {
         set { setValue(newValue, \.hasCompletedOnboarding) }
     }
 
+    /// The last release whose "What's new" window the user has seen.
+    var seenWhatsNew: String? {
+        get { value(\.seenWhatsNew, default: nil) }
+        set { setValue(newValue, \.seenWhatsNew) }
+    }
+
     var onboardingStep: OnboardingStep? {
         get { value(\.onboardingStep, default: nil) }
         set { setValue(newValue, \.onboardingStep) }
@@ -305,7 +311,7 @@ final class Preferences {
         if status != launchAtLoginStatus { launchAtLoginStatus = status }
     }
 
-    private static let keptOnReset: Set<String> = ["hasCompletedOnboarding", "ignoredTypoWords", "selectedModelID"]
+    private static let keptOnReset: Set<String> = ["hasCompletedOnboarding", "ignoredTypoWords", "selectedModelID", "seenWhatsNew"]
 
     func resetAll() {
         for key in defaults.dictionaryRepresentation().keys

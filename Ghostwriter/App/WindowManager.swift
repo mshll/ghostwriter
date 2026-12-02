@@ -13,6 +13,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     private let services: AppServices
     private var settingsWindow: NSWindow?
     private var onboarding: OnboardingController?
+    private var whatsNewWindow: NSWindow?
 
     init(preferences: Preferences, appState: AppState, services: AppServices) {
         self.preferences = preferences
@@ -66,6 +67,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         )
         controller.onClose = { [weak self] in
             self?.preferences.hasCompletedOnboarding = true
+            self?.preferences.seenWhatsNew = WhatsNew.release
             self?.preferences.onboardingStep = nil
             self?.onboarding = nil
         }
@@ -73,13 +75,41 @@ final class WindowManager: NSObject, NSWindowDelegate {
         controller.present()
     }
 
+    func showWhatsNew() {
+        preferences.seenWhatsNew = WhatsNew.release
+        let window = whatsNewWindow ?? makeWindow(
+            title: "What's New",
+            content: WhatsNewView(
+                openSettings: { [weak self] in
+                    self?.whatsNewWindow?.close()
+                    self?.showSettings(.selectionActions)
+                },
+                close: { [weak self] in self?.whatsNewWindow?.close() }
+            ),
+            style: [.titled, .closable, .fullSizeContentView],
+            autosaveName: nil
+        )
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        if let content = window.contentViewController?.view {
+            window.setContentSize(content.fittingSize)
+        }
+        window.center()
+        whatsNewWindow = window
+        present(window)
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if window === whatsNewWindow {
+            whatsNewWindow = nil
+        }
         if window === settingsWindow {
             settingsWindow = nil
             settingsNavigation.pane = preferences.settingsPane
         }
-        if settingsWindow == nil {
+        if settingsWindow == nil, whatsNewWindow == nil {
             NSApp.setActivationPolicy(.accessory)
         }
     }
