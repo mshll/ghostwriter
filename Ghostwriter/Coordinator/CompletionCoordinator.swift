@@ -29,7 +29,6 @@ final class CompletionCoordinator {
     private static let proofreadAroundCaretLimit = 600
     /// Web apps read the pasteboard well after Command-V, so the next paste waits.
     private static let pasteSettle: Duration = .milliseconds(150)
-    /// From `gw-eval --proofread`: the least margin, in nats, at which the suggestion model keeps an edit.
     private static let noticeDuration: Duration = .seconds(4)
     private static let autoFixUndoWindow: Duration = .seconds(5)
     private static let knownWordSessions = 3
@@ -1459,8 +1458,8 @@ final class CompletionCoordinator {
 
     private func prewarmProofreading(for snapshot: FieldSnapshot) {
         guard preferences.proofreadEnabled, appState.foundationModelsUnavailableReason == nil,
-              proofreadUsesAppleModel(in: snapshot),
-              lastProofreadPrewarm.map({ ContinuousClock.now - $0 > Self.proofreadPrewarmInterval }) ?? true else { return }
+              lastProofreadPrewarm.map({ ContinuousClock.now - $0 > Self.proofreadPrewarmInterval }) ?? true,
+              proofreadUsesAppleModel(in: snapshot) else { return }
         lastProofreadPrewarm = .now
         services.assistant.prewarm()
     }
@@ -1673,22 +1672,24 @@ final class CompletionCoordinator {
             return
         }
         proofreadTap.key = preferences.proofreadEnabled && preferences.proofreadsOnTap ? preferences.proofreadTapKey : nil
-        if proofreadTap.handle(change) { proofread() }
+        if proofreadTap.handle(change) { proofread(byTap: true) }
     }
 
-    private func proofread() {
+    /// A tap of a modifier key on its own is often not meant as a proofread, so it does not beep when there is
+    /// nothing to proofread.
+    private func proofread(byTap: Bool = false) {
         guard preferences.proofreadEnabled, proofreading == nil else { return }
         proofreading = Task { [weak self, tracker] in
             defer { self?.proofreading = nil }
             guard let snapshot = await tracker.snapshot() else {
-                NSSound.beep()
+                if !byTap { NSSound.beep() }
                 return
             }
-            await self?.proofread(snapshot)
+            await self?.proofread(snapshot, byTap: byTap)
         }
     }
 
-    private func proofread(_ snapshot: FieldSnapshot) async {
+    private func proofread(_ snapshot: FieldSnapshot, byTap: Bool) async {
         let undo = lastProofread.flatMap { last in
             last.field == snapshot.id
                 ? last.correction.undo(textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText)
@@ -1715,7 +1716,7 @@ final class CompletionCoordinator {
             return
         }
         guard scope.text.contains(where: \.isLetter) else {
-            NSSound.beep()
+            if !byTap { NSSound.beep() }
             return
         }
         let language = LanguageDetector.language(ofTextBefore: scope.text)
@@ -1729,7 +1730,7 @@ final class CompletionCoordinator {
         case .none: nil
         }
         guard propose != nil || score != nil else {
-            showNotice(appState.foundationModelsUnavailableReason ?? "Proofreading needs the suggestion model.", in: snapshot)
+            showNotice("Proofreading needs the suggestion model.", detail: appState.foundationModelsUnavailableReason, in: snapshot)
             return
         }
         showNotice("Proofreading…", busy: true, in: snapshot, for: nil)
@@ -1756,7 +1757,7 @@ final class CompletionCoordinator {
             return
         }
         if let error = outcome.proposerError {
-            Self.log.info("Proofread without a rewrite to propose edits:\(error.localizedDescription, privacy: .public)")
+            Self.log.info("Proofread without a rewrite to propose edits: \(error.localizedDescription, privacy: .public)")
         }
         Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public) with \(proposer.description, privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
         guard !outcome.edits.isEmpty else {
@@ -1857,7 +1858,7 @@ final class CompletionCoordinator {
                     await TextInserter.moveCaret(by: 1, in: pid)
                     selection = isTerminal ? nil : FocusedSelection.range(in: pid)
                 } else {
-                    self?.stopEditing("right-to-left text in an app that does not let its selection be set")
+                    self?.stopEditing("right-to-left text in an app that does not let its selection be set", notice: Self.rightToLeftNotice)
                     return
                 }
             }
@@ -1867,7 +1868,7 @@ final class CompletionCoordinator {
                 return start
             }
             guard base != nil || arrowsAreSafe else {
-                self?.stopEditing("right-to-left text in an app that does not let its selection be set")
+                self?.stopEditing("right-to-left text in an app that does not let its selection be set", notice: Self.rightToLeftNotice)
                 return
             }
             var deleted = false
@@ -1943,10 +1944,12 @@ final class CompletionCoordinator {
         }
     }
 
-    private func stopEditing(_ reason: String) {
+    private static let rightToLeftNotice = "Can't fix right-to-left text in place in this app"
+
+    private func stopEditing(_ reason: String, notice: String = "Stopped: the text changed") {
         Self.log.info("Proofread stopped: \(reason, privacy: .public)")
         lastProofread = nil
-        if let field { showNotice("Stopped: the text changed", in: field) }
+        if let field { showNotice(notice, in: field) }
     }
 
     private func keysReleased(in snapshot: FieldSnapshot) async -> Bool {
