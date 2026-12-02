@@ -111,6 +111,11 @@ public final class FocusTracker {
         return snapshot
     }
 
+    /// Where each span sits on screen in `field`, if it is still the field last read and it reports bounds.
+    public func textBounds(of spans: [TextSpan], in field: FieldID) async -> [CGRect?] {
+        await worker.bounds(of: spans, in: field)
+    }
+
     fileprivate func accessibilityNotification(_ name: String) {
         noteActivity()
         if name == kAXFocusedWindowChangedNotification, let app = target?.identity { onFocusedWindowChange?(app) }

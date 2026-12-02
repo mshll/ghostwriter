@@ -112,6 +112,16 @@ final class Preferences {
         ignoredTypoWords = (ignoredTypoWords + [lowered]).sorted()
     }
 
+    /// Most recent first.
+    var recentEmoji: [String] {
+        get { value(\.recentEmoji, default: []) }
+        set { setValue(newValue, \.recentEmoji) }
+    }
+
+    func usedEmoji(_ emoji: String) {
+        recentEmoji = Array(([emoji] + recentEmoji.filter { $0 != emoji }).prefix(24))
+    }
+
     var draftEnabled: Bool {
         get { value(\.draftEnabled, default: true) }
         set { setValue(newValue, \.draftEnabled) }

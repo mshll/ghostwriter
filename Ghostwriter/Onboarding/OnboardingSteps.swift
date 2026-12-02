@@ -320,7 +320,7 @@ struct PersonalStep: View {
                 }
                 OnboardingDivider()
                 OnboardingRow(title: "Fix obvious typos as you type",
-                              detail: "In English, French, German and Spanish. Press Delete right after to keep your word.") {
+                              detail: "In English, French, German and Spanish. Press Esc right after to keep your word.") {
                     Toggle("", isOn: $preferences.autoFixTypos).labelsHidden().toggleStyle(.switch)
                         .disabled(!preferences.typoFixesEnabled)
                 }

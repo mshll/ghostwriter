@@ -111,7 +111,7 @@ enum SelectionActionsSetting: SettingKey, Hashable {
         case .offer: SettingText("Offer actions for selected text", subtitle: "Select text in any app and press the shortcut to rephrase, fix, shorten or translate it with Apple Intelligence, on this Mac.", keywords: ["apple intelligence", "rewrite", "rephrase"])
         case .shortcut: SettingText("Shortcut", keywords: ["hotkey"])
         case .toolbarOnSelect: SettingText("Show the toolbar when you select text", subtitle: "The toolbar appears once you stop selecting. Typing, clicking elsewhere or Esc hides it.", keywords: ["popup", "selection"])
-        case .proofread: SettingText("Proofread", subtitle: "Fixes spelling, grammar and punctuation in the text around the cursor, or in the selection. Only words with mistakes change. Do it again to undo.", keywords: ["typo", "spelling", "grammar", "autocorrect", "correct"])
+        case .proofread: SettingText("Proofread", subtitle: "Fixes spelling, grammar and punctuation in the text around the cursor, or in the selection. Only words with mistakes change. Do it again or press Esc right after to undo.", keywords: ["typo", "spelling", "grammar", "autocorrect", "correct"])
         case .proofreadOnTap: SettingText("Proofread when you tap a key on its own", keywords: ["modifier", "command", "tap"])
         case .proofreadTapKey: SettingText("Key to tap", keywords: ["modifier", "command", "option", "fn"])
         case .proofreadShortcut: SettingText("Proofread shortcut", keywords: ["hotkey"])

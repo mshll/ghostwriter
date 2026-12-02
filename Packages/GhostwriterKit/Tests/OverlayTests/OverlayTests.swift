@@ -28,12 +28,28 @@ import Testing
         #expect(!overlay.isVisible)
     }
 
-    @Test func pickerNeedsRowsAndACaret() {
+    @Test func emojiStripNeedsChoicesAndACaret() {
         let overlay = GhostOverlay()
-        let caret = CGRect(x: 100, y: 100, width: 1, height: 18)
-        #expect(!overlay.showPicker([], near: caret) { _ in })
-        #expect(!overlay.showPicker([PickerItem(title: "a")], near: .zero) { _ in })
-        #expect(!overlay.isPickerVisible)
+        let field = CGRect(x: 100, y: 100, width: 400, height: 40)
+        let placed = snapshot(caret: CGRect(x: 100, y: 100, width: 1, height: 18), field: field)
+        #expect(!overlay.showEmojiStrip([], selected: 0, query: "fi", key: "tab", for: placed) { _ in })
+        let choice = EmojiChoice(emoji: "🔥", name: "fire")
+        #expect(!overlay.showEmojiStrip([choice], selected: 0, query: "fi", key: "tab", for: snapshot(caret: .zero, field: field)) { _ in })
+        #expect(!overlay.isEmojiStripVisible)
+    }
+
+    @Test func keycapFollowsAGhostThatFitsOnTheCaretLine() {
+        let field = CGRect(x: 100, y: 100, width: 400, height: 200)
+        let caret = CGRect(x: 160, y: 104, width: 1, height: 16)
+        let overlay = GhostOverlay()
+        defer { overlay.hide() }
+        #expect(overlay.show(" world", for: snapshot(caret: caret, field: field), multiline: true, hint: "tab"))
+        #expect(overlay.ghostView.hint?.key == "tab")
+        #expect(overlay.show(" world", for: snapshot(caret: caret, field: field), multiline: false, hint: "tab"))
+        #expect(overlay.ghostView.hint?.key == "tab")
+        let long = String(repeating: " and then some more words", count: 8)
+        #expect(overlay.show(long, for: snapshot(caret: caret, field: field), multiline: true, hint: "tab"))
+        #expect(overlay.ghostView.hint == nil)
     }
 
     @Test func multilineGhostMidLineCoversTheRestOfTheCaretLine() throws {
@@ -299,7 +315,7 @@ import Testing
         )
         let placement = try #require(GhostLayout.multiline(caret: caret, range: range, screen: screen, font: font, textHeight: 20))
         let view = GhostTextView(frame: CGRect(origin: .zero, size: placement.frame.size))
-        view.update(text: string, in: placement.textRect, clip: placement.textClip, backdrop: nil)
+        view.update(text: string, in: placement.textRect, clip: placement.textClip, backdrop: nil, hint: nil)
         let ink = try #require(inkExtent(view))
         if direction == .leftToRight {
             #expect(abs(ink.lowerBound - 100) < 2)
@@ -525,9 +541,18 @@ import Testing
         #expect(!panel.frame.flippedVertically(primaryScreenHeight: primaryHeight).intersects(field))
     }
 
-    @Test func typoMarkIsNotDrawnAtAnEstimatedCaret() {
+    @Test func marksAreNotDrawnAtAnEstimatedCaret() {
         let overlay = GhostOverlay()
-        #expect(!overlay.showTypoFix(word: "teh", closing: " ", correction: "the", for: snapshot(before: "Hello teh ")))
+        let target = MarkTarget(word: "teh", rect: nil, untilCaret: "teh ")
+        #expect(overlay.showMarks([target], style: .offered, for: snapshot(before: "Hello teh ")) == 0)
+    }
+
+    @Test func fixPreviewAtAnEstimatedCaretSitsBelowTheField() throws {
+        let overlay = GhostOverlay()
+        let preview = FixPreview([.init("Hello ", isFix: false), .init("the", isFix: true)])
+        #expect(overlay.showFixPreview(preview, keys: ["tab", "esc"], for: snapshot(before: "Hello teh ")))
+        defer { overlay.hideFixPreview() }
+        #expect(PreviewLayout.line(snapshot(before: "Hello teh "), lineWidth: 50) == field)
     }
 
     @Test func popupAnchorIsTheCaretWhereGhostTextDrawsAtTheCaret() {
@@ -548,10 +573,8 @@ import Testing
     @Test func popupsAtAnEstimatedCaretStayOffTheField() {
         let anchor = PopupAnchor.rect(for: snapshot(before: "Hello there "))
         let size = CGSize(width: 120, height: 22)
-        #expect(!MarkLayout.status(size: size, caret: anchor, screen: screen).intersects(field))
-        #expect(!PickerLayout.frame(size: size, caret: anchor, screen: screen, titleInset: 8).intersects(field))
+        #expect(!ChromeLayout.below(size, anchor: anchor, screen: screen, direction: .leftToRight).intersects(field))
         let low = CGRect(x: 100, y: 760, width: 400, height: 110)
-        #expect(!MarkLayout.status(size: size, caret: low, screen: screen).intersects(low))
-        #expect(!PickerLayout.frame(size: size, caret: low, screen: screen, titleInset: 8).intersects(low))
+        #expect(!ChromeLayout.below(size, anchor: low, screen: screen, direction: .leftToRight).intersects(low))
     }
 }

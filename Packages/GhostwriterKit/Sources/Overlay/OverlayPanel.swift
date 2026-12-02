@@ -1,7 +1,7 @@
 import AppKit
 
 final class OverlayPanel: NSPanel {
-    init(acceptsMouse: Bool) {
+    init(acceptsMouse: Bool, shadow: Bool = false) {
         super.init(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -13,7 +13,7 @@ final class OverlayPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = acceptsMouse
+        hasShadow = shadow
         ignoresMouseEvents = !acceptsMouse
         acceptsMouseMovedEvents = acceptsMouse
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.helpWindow)))

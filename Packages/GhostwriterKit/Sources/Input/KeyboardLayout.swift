@@ -112,6 +112,9 @@ extension HotKey {
     public static let optionTab = HotKey(keyCode: UInt32(kVK_Tab), modifiers: UInt32(optionKey))
     public static let escape = HotKey(keyCode: UInt32(kVK_Escape))
     public static let deleteBackward = HotKey(keyCode: UInt32(kVK_Delete))
+    public static let returnKey = HotKey(keyCode: UInt32(kVK_Return))
+    public static let leftArrow = HotKey(keyCode: UInt32(kVK_LeftArrow))
+    public static let rightArrow = HotKey(keyCode: UInt32(kVK_RightArrow))
 
     public static var keyAboveTab: HotKey {
         HotKey(keyCode: UInt32(KeyboardLayout.keyAboveTab))

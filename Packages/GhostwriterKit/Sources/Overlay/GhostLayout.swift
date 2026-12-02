@@ -68,6 +68,13 @@ struct GhostPlacement: Equatable {
     var textRect: CGRect
     var textClip: CGRect
     var backdrop: GhostBackdrop?
+    var hint: GhostHint?
+}
+
+struct GhostHint: Equatable {
+    var key: String
+    var origin: CGPoint
+    var color: NSColor
 }
 
 struct GhostBackdrop: Equatable {
@@ -388,17 +395,21 @@ public enum PopupAnchor {
     }
 }
 
-enum PickerLayout {
-    static let caretGap: CGFloat = 4
+extension GhostLayout {
+    static let hintGap: CGFloat = 6
 
-    static func frame(size: CGSize, caret: CGRect, screen: CGRect, titleInset: CGFloat) -> CGRect {
-        var x = caret.minX - titleInset
-        var y = caret.maxY + caretGap
-        if y + size.height > screen.maxY {
-            y = caret.minY - caretGap - size.height
+    /// After the ghost's end on the caret's line, or nil when the clip would cut the key.
+    @MainActor
+    static func hintOrigin(
+        key: String, textWidth: CGFloat, caret: CGRect, placement: GhostPlacement, lineHeight: CGFloat, direction: WritingDirection
+    ) -> CGPoint? {
+        let keyWidth = Keycap.width(key)
+        let caretX = caret.minX - placement.frame.minX
+        let x = switch direction {
+        case .leftToRight: caretX + textWidth + hintGap
+        case .rightToLeft: caretX - textWidth - hintGap - keyWidth
         }
-        x = min(max(x, screen.minX), screen.maxX - size.width)
-        y = min(max(y, screen.minY), screen.maxY - size.height)
-        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+        guard x >= placement.textClip.minX, x + keyWidth <= placement.textClip.maxX else { return nil }
+        return CGPoint(x: x.rounded(), y: (placement.textRect.minY + (lineHeight - Keycap.height) / 2).rounded())
     }
 }
