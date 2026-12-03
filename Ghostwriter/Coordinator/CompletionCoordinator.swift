@@ -72,6 +72,7 @@ final class CompletionCoordinator {
     private var pausedUntil: ContinuousClock.Instant?
     private var typedTail = ""
     private var typedSinceRead = ""
+    private var readableTerminals: Set<String> = []
     private var convertingField: FieldID?
     private var keyComposition = KeyComposition()
     private var keyCommitPending = false
@@ -111,6 +112,15 @@ final class CompletionCoordinator {
         tracker.ruleProvider = { [weak self] key in self?.rule(forKey: key) }
         tracker.onEvent = { [weak self] event in self?.handle(event) }
         tracker.onFocusedWindowChange = { [weak self] app in self?.recentWindows.entered(app) }
+        tracker.onTerminalReadability = { [weak self] bundleID, readable in
+            guard let self else { return }
+            if readable {
+                readableTerminals.insert(bundleID)
+                appState.unreadableTerminals.remove(bundleID)
+            } else if !readableTerminals.contains(bundleID) {
+                appState.unreadableTerminals.insert(bundleID)
+            }
+        }
         setUpRecentWindows()
         appActivated(NSWorkspace.shared.frontmostApplication.map(Self.identity))
         keys.onKey = { [weak self] event in self?.handleKey(event) }
@@ -445,11 +455,23 @@ final class CompletionCoordinator {
         }
         guard !editedSinceRead, let field, field.id == read.id,
               let appended = TextContinuation.appended(from: field.textBefore, to: read.textBefore + spaces),
-              typedSinceRead.hasPrefix(appended) else { return spaces }
+              typedSinceRead.hasPrefix(appended) else { return spaces.isEmpty ? spacesAfterTypedTail(in: read) : spaces }
         let rest = typedSinceRead.dropFirst(appended.count)
-        guard !rest.isEmpty, rest.allSatisfy({ $0 == " " }) else { return spaces }
+        guard !rest.isEmpty, rest.allSatisfy({ $0 == " " }) else {
+            return spaces.isEmpty ? spacesAfterTypedTail(in: read) : spaces
+        }
         terminalSpaces = (read.textBefore, spaces + rest)
         return spaces + rest
+    }
+
+    /// The reads cannot show the spaces after a deletion or in the first read of a draft, so the last typed
+    /// characters tell: when the terminal shows them up to their trailing spaces, those spaces are still there.
+    private func spacesAfterTypedTail(in read: FieldSnapshot) -> String {
+        let spaces = TextContinuation.trailingSpaces(typed: typedTail, visible: read.textBefore)
+        if !spaces.isEmpty {
+            terminalSpaces = (read.textBefore, spaces)
+        }
+        return spaces
     }
 
     /// Terminals report no text changes, and their text follows a keystroke a few frames late.

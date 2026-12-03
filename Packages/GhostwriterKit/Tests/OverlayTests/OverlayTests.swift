@@ -83,6 +83,18 @@ import Testing
         #expect(light.whiteComponent == 0 && light.alphaComponent == 1)
     }
 
+    @Test func unsampledCoverContrastsWithTheFieldTextColor() {
+        let darkApp = NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1)
+        let lightApp = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        let darkText = FieldStyle(textColor: RGBAColor(red: 0.1, green: 0.1, blue: 0.1))
+        let lightText = FieldStyle(textColor: RGBAColor(red: 0.9, green: 0.9, blue: 0.9))
+        #expect(GhostOverlay.unsampledBackground(for: darkText, appBackground: darkApp).redComponent > 0.9)
+        #expect(GhostOverlay.unsampledBackground(for: lightText, appBackground: lightApp).redComponent < 0.2)
+        #expect(GhostOverlay.unsampledBackground(for: darkText, appBackground: lightApp) == lightApp)
+        #expect(GhostOverlay.unsampledBackground(for: lightText, appBackground: darkApp) == darkApp)
+        #expect(GhostOverlay.unsampledBackground(for: FieldStyle(), appBackground: darkApp) == darkApp)
+    }
+
     @Test(arguments: [0.3, 0.7])
     func opacityAppliesWithAndWithoutAFieldColor(opacity: Double) {
         var appearance = OverlayAppearance()

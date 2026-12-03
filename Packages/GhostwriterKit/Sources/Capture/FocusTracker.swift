@@ -11,6 +11,8 @@ public final class FocusTracker {
     public var onDiagnostics: ((ReadDiagnostics) -> Void)?
     /// Called when the frontmost app reports that another of its windows took focus.
     public var onFocusedWindowChange: ((AppIdentity) -> Void)?
+    /// Called when a read finds whether a terminal's focused element gives a screen Ghostwriter can read.
+    public var onTerminalReadability: ((_ bundleID: String, _ readable: Bool) -> Void)?
     public var includesOwnApp = false {
         didSet {
             guard includesOwnApp != oldValue, isRunning else { return }
@@ -54,6 +56,8 @@ public final class FocusTracker {
     private var pollSchedule = FocusPollSchedule(now: .now)
     private let presence = PresenceMonitor()
     private var treePoll: (app: AppTarget?, until: ContinuousClock.Instant, task: Task<Void, Never>)?
+    private var laggingReread = LaggingReread()
+    private var laggingRereadTask: Task<Void, Never>?
 
     public init() {}
 
@@ -101,12 +105,15 @@ public final class FocusTracker {
 
     public func snapshot() async -> FieldSnapshot? {
         noteActivity()
+        laggingReread.noteInput()
         guard let app = target ?? Self.appTarget(NSWorkspace.shared.frontmostApplication),
               !isExcluded(app) else { return nil }
         let outcome = await worker.read(
             app, rule: rule(for: app.identity.bundleID), readsTerminalAgentPrompts: readsTerminalAgentPrompts
         )
         onDiagnostics?(outcome.diagnostics)
+        reportTerminalReadability(outcome, for: app)
+        scheduleLaggingReread(after: outcome.rereadAfter)
         guard case .field(let snapshot) = outcome.result, siteReason(snapshot) == nil else { return nil }
         return snapshot
     }
@@ -118,6 +125,7 @@ public final class FocusTracker {
 
     fileprivate func accessibilityNotification(_ name: String) {
         noteActivity()
+        laggingReread.noteInput()
         if name == kAXFocusedWindowChangedNotification, let app = target?.identity { onFocusedWindowChange?(app) }
         requestRead()
     }
@@ -197,6 +205,7 @@ public final class FocusTracker {
     }
 
     private func tearDownObservation() {
+        cancelLaggingReread()
         guard let observation else { return }
         self.observation = nil
         observation.removeFromRunLoop()
@@ -218,17 +227,21 @@ public final class FocusTracker {
 
     private func performRead() {
         readScheduled = false
-        guard isRunning, let app = target, !isExcluded(app) else { return }
+        guard isRunning, let app = target, !isExcluded(app) else {
+            _ = laggingReread.takePublish()
+            return
+        }
         guard !readInFlight else {
             rereadRequested = true
             return
         }
         readInFlight = true
+        let publishesUnchanged = laggingReread.takePublish()
         let rule = rule(for: app.identity.bundleID)
         Task {
             let outcome = await worker.read(app, rule: rule, readsTerminalAgentPrompts: readsTerminalAgentPrompts)
             readInFlight = false
-            apply(outcome, for: app)
+            apply(outcome, for: app, publishesUnchanged: publishesUnchanged)
             if rereadRequested {
                 rereadRequested = false
                 requestRead()
@@ -256,7 +269,7 @@ public final class FocusTracker {
         treePoll = (app, until, task)
     }
 
-    private func apply(_ outcome: ReadOutcome, for app: AppTarget) {
+    private func apply(_ outcome: ReadOutcome, for app: AppTarget, publishesUnchanged: Bool) {
         var diagnostics = outcome.diagnostics
         var result = outcome.result
         if case .field(let snapshot) = result, let reason = siteReason(snapshot) {
@@ -264,8 +277,10 @@ public final class FocusTracker {
             diagnostics.reason = reason
         }
         onDiagnostics?(diagnostics)
+        reportTerminalReadability(outcome, for: app)
         guard isRunning, app == target else { return }
         if outcome.retrySoon { pollUntilField() }
+        scheduleLaggingReread(after: outcome.rereadAfter)
         if let strikesAllowed = transientStrikesAllowed(result) {
             transientStrikes += 1
             if transientStrikes < strikesAllowed {
@@ -278,10 +293,38 @@ public final class FocusTracker {
             transientStrikes = 0
         }
         switch result {
-        case .field(let snapshot): publishField(snapshot)
+        case .field(let snapshot): publishField(snapshot, evenUnchanged: publishesUnchanged)
         case .ineligible(let reason): publishUnfocused(app.identity, reason)
         case .timedOut: publishUnfocused(app.identity, .unreadable)
         }
+    }
+
+    private func reportTerminalReadability(_ outcome: ReadOutcome, for app: AppTarget) {
+        guard let readable = outcome.terminalReadable else { return }
+        onTerminalReadability?(app.identity.bundleID, readable)
+    }
+
+    /// Key-driven reads return their snapshot without publishing it, so the re-read is what publishes the text
+    /// the terminal shows once its lag has passed. It is published even when it matches the last published read:
+    /// the reader may hold a lagging snapshot taken since.
+    private func scheduleLaggingReread(after lag: Duration?) {
+        guard let delay = laggingReread.delay(for: lag) else { return }
+        laggingRereadTask?.cancel()
+        laggingRereadTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            self?.laggingReread.fired()
+            self?.requestRead()
+        }
+    }
+
+    private func cancelLaggingReread() {
+        laggingRereadTask?.cancel()
+        laggingRereadTask = nil
+        laggingReread = LaggingReread()
     }
 
     /// Results that often last one read only: an app busy past the timeout, or focus between two elements.
@@ -294,14 +337,14 @@ public final class FocusTracker {
         }
     }
 
-    private func publishField(_ snapshot: FieldSnapshot) {
+    private func publishField(_ snapshot: FieldSnapshot, evenUnchanged: Bool) {
         let previous = current
         current = snapshot
         lastUnfocused = nil
         if previous != snapshot { noteActivity() }
         if previous?.id != snapshot.id {
             onEvent?(.focused(snapshot))
-        } else if previous != snapshot {
+        } else if previous != snapshot || evenUnchanged {
             onEvent?(.changed(snapshot))
         }
     }
@@ -339,6 +382,33 @@ public final class FocusTracker {
             ),
             bundleURL: app.bundleURL
         )
+    }
+}
+
+/// A read whose text may lag behind the screen is read again once the lag has passed, once per burst of input: the
+/// re-read itself brings no input, so it does not lead to another.
+struct LaggingReread {
+    private var inputSinceScheduled = false
+    private var publishesNext = false
+
+    mutating func noteInput() {
+        inputSinceScheduled = true
+    }
+
+    mutating func delay(for lag: Duration?) -> Duration? {
+        guard let lag, inputSinceScheduled else { return nil }
+        inputSinceScheduled = false
+        return lag
+    }
+
+    /// The re-read's result is published even when it matches the last published read.
+    mutating func fired() {
+        publishesNext = true
+    }
+
+    mutating func takePublish() -> Bool {
+        defer { publishesNext = false }
+        return publishesNext
     }
 }
 

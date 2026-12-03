@@ -242,6 +242,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(infoItem("Ghostwriter never runs here"))
             return
         }
+        if appState.unreadableTerminals.contains(app.bundleID) {
+            menu.addItem(infoItem("Ghostwriter can't read this terminal"))
+            return
+        }
 
         if switcher.isOn(in: app.bundleID) {
             let item = NSMenuItem(title: "Turn Off", action: nil, keyEquivalent: "")

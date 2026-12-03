@@ -343,7 +343,18 @@ public final class GhostOverlay {
 
     private func background(for snapshot: FieldSnapshot) -> NSColor {
         backgrounds.sample(snapshot)
-        return backgrounds.color(for: snapshot).map(Self.nsColor) ?? Self.fallbackBackground
+        return backgrounds.color(for: snapshot).map(Self.nsColor)
+            ?? Self.unsampledBackground(for: snapshot.style, appBackground: Self.fallbackBackground)
+    }
+
+    /// This app's appearance can differ from the field's, such as a light page under a dark system appearance:
+    /// the field's text colour then tells which side its background is on.
+    static func unsampledBackground(for style: FieldStyle, appBackground: NSColor) -> NSColor {
+        guard let text = style.textColor else { return appBackground }
+        let textIsLight = luminance(nsColor(text)) > 0.5
+        guard textIsLight == (luminance(appBackground) > 0.5) else { return appBackground }
+        let white: CGFloat = textIsLight ? 0.12 : 1
+        return NSColor(srgbRed: white, green: white, blue: white, alpha: 1)
     }
 
     /// Native text views draw on the text background colour; used until a screen sample arrives.
@@ -357,9 +368,12 @@ public final class GhostOverlay {
 
     static func hostTextColor(_ style: FieldStyle, background: NSColor) -> NSColor {
         if let color = style.textColor { return nsColor(color) }
-        let rgb = background.usingColorSpace(.sRGB) ?? background
-        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
-        return NSColor(white: luminance > 0.5 ? 0 : 1, alpha: 1)
+        return NSColor(white: luminance(background) > 0.5 ? 0 : 1, alpha: 1)
+    }
+
+    private static func luminance(_ color: NSColor) -> CGFloat {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
     }
 
     private func multilineText(

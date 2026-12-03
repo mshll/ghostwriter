@@ -83,6 +83,7 @@ enum TextContinuation {
     private static let windowedLength = 3_000
     private static let tailLength = 256
     private static let maxAppended = 256
+    private static let stemLength = 16
 
     static func appended(from old: String, to new: String) -> Substring? {
         if new.hasPrefix(old) { return new.dropFirst(old.count) }
@@ -91,5 +92,13 @@ enum TextContinuation {
         guard let range = new.range(of: tail, options: .backwards),
               new.distance(from: range.upperBound, to: new.endIndex) <= maxAppended else { return nil }
         return new[range.upperBound...]
+    }
+
+    /// The spaces that end `typed`, when `visible` ends with the characters typed just before them.
+    static func trailingSpaces(typed: String, visible: String) -> String {
+        let spaces = typed.reversed().prefix { $0 == " " }
+        let stem = typed.dropLast(spaces.count).suffix(stemLength)
+        guard !spaces.isEmpty, !stem.isEmpty, visible.hasSuffix(stem) else { return "" }
+        return String(spaces)
     }
 }
