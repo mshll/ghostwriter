@@ -181,6 +181,7 @@ private struct AddAppMenu: View {
 
 private struct AppRuleEditor: View {
     @Environment(AppRuleLibrary.self) private var library
+    @Environment(AppState.self) private var appState
     @Environment(Preferences.self) private var preferences
     @State private var draft: AppRule
     private let builtIn: AppRule?
@@ -197,7 +198,10 @@ private struct AppRuleEditor: View {
             AppIconTile(image: AppInfo.icon(for: draft.bundleID), size: SettingsPaneIcon.compactSize)
         } content: {
             Section {
-                RuleChoice("Show suggestions", value: $draft.completionsEnabled, fallback: library.defaultCompletions(for: draft.bundleID))
+                RuleChoice(
+                    "Show suggestions", value: $draft.completionsEnabled,
+                    fallback: !appState.unreadableTerminals.contains(draft.bundleID) && library.defaultCompletions(for: draft.bundleID)
+                )
                 RuleChoice("Complete inside existing text", value: $draft.midLineEnabled,
                            fallback: builtIn?.midLineEnabled ?? preferences.midLineEnabled)
                 RuleChoice("Accept with Tab", value: $draft.tabAcceptEnabled,

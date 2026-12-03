@@ -16,14 +16,26 @@ struct TerminalGrid: Equatable {
     var rows: Int
     var columns: Int
 
-    private static let maxScale = 3
     private static let frameTolerance: CGFloat = 0.5
     private static let paddingAllowance: CGFloat = 48
 
     /// A pty reports its pixel size without the pane's padding, so the cells sit centred in the frame. Sizes of other
-    /// panes of the same app are told apart by how well they fit the frame.
-    static func fit(frame: CGRect, sizes: [PtyWindowSize]) -> TerminalGrid? {
-        sizes.compactMap { fit(frame: frame, size: $0) }.min { $0.slack < $1.slack }?.grid
+    /// panes of the same app are told apart by how well they fit the frame. A terminal reports either points or
+    /// pixels, so a size is tried at those two scales only.
+    static func fit(frame: CGRect, sizes: [PtyWindowSize], displayScale: CGFloat) -> TerminalGrid? {
+        let scales = displayScale == 1 ? [1] : [1, displayScale]
+        return sizes.compactMap { fit(frame: frame, size: $0, scales: scales) }.min { $0.slack < $1.slack }?.grid
+    }
+
+    /// The backing scale of the display holding the frame's centre. AX frames and display bounds share the top-left
+    /// origin.
+    static func displayScale(containing frame: CGRect) -> CGFloat? {
+        var display = CGDirectDisplayID()
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success,
+              count > 0, let mode = CGDisplayCopyDisplayMode(display), mode.width > 0, mode.pixelWidth > 0
+        else { return nil }
+        return CGFloat(mode.pixelWidth) / CGFloat(mode.width)
     }
 
     func cellRect(row: Int, column: Int) -> CGRect? {
@@ -69,9 +81,11 @@ struct TerminalGrid: Equatable {
         }
     }
 
-    private static func fit(frame: CGRect, size: PtyWindowSize) -> (grid: TerminalGrid, slack: CGFloat)? {
+    private static func fit(
+        frame: CGRect, size: PtyWindowSize, scales: [CGFloat]
+    ) -> (grid: TerminalGrid, slack: CGFloat)? {
         guard size.rows > 0, size.columns > 0, size.pixelWidth > 0, size.pixelHeight > 0,
-              let scale = (1...maxScale).lazy.map(CGFloat.init).first(where: { scale in
+              let scale = scales.first(where: { scale in
                   CGFloat(size.pixelWidth) / scale <= frame.width + frameTolerance
                       && CGFloat(size.pixelHeight) / scale <= frame.height + frameTolerance
               }),

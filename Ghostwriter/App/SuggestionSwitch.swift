@@ -9,7 +9,8 @@ struct SuggestionSwitch {
     var isOnEverywhere: Bool { preferences.completionsEnabled && !appState.isGloballyPaused }
 
     func isOn(in bundleID: String) -> Bool {
-        appState.appPauses[bundleID]?.isActive != true && appRules.effectiveRule(for: bundleID).completionsEnabled != false
+        appState.appPauses[bundleID]?.isActive != true && !appState.unreadableTerminals.contains(bundleID)
+            && appRules.effectiveRule(for: bundleID).completionsEnabled != false
     }
 
     func turnOnEverywhere() {

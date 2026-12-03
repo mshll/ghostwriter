@@ -72,6 +72,7 @@ final class CompletionCoordinator {
     private var pausedUntil: ContinuousClock.Instant?
     private var typedTail = ""
     private var typedSinceRead = ""
+    private var readableTerminals: Set<String> = []
     private var convertingField: FieldID?
     private var keyComposition = KeyComposition()
     private var keyCommitPending = false
@@ -111,6 +112,15 @@ final class CompletionCoordinator {
         tracker.ruleProvider = { [weak self] key in self?.rule(forKey: key) }
         tracker.onEvent = { [weak self] event in self?.handle(event) }
         tracker.onFocusedWindowChange = { [weak self] app in self?.recentWindows.entered(app) }
+        tracker.onTerminalReadability = { [weak self] bundleID, readable in
+            guard let self else { return }
+            if readable {
+                readableTerminals.insert(bundleID)
+                appState.unreadableTerminals.remove(bundleID)
+            } else if !readableTerminals.contains(bundleID) {
+                appState.unreadableTerminals.insert(bundleID)
+            }
+        }
         setUpRecentWindows()
         appActivated(NSWorkspace.shared.frontmostApplication.map(Self.identity))
         keys.onKey = { [weak self] event in self?.handleKey(event) }

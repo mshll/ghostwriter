@@ -33,6 +33,7 @@ final class FieldContext {
     var language: String?
     var kind: FieldKind = .unknown
     var terminalSource: (any TerminalScreenSource)?
+    var terminalReadable: Bool?
     var style: (caret: Int, value: FieldStyle)?
     var matchedFont: (size: Double, family: String?)?
     let calibration = CaretCalibration()
@@ -81,8 +82,11 @@ struct FieldReader {
         let subrole = AXDecode.string(attributes[kAXSubroleAttribute])
         let domIdentifier = AXDecode.string(attributes[AXName.domIdentifier])
         let domClasses = AXDecode.strings(attributes[AXName.domClassList])
+        var terminalReadable: Bool?
         func rejected(_ reason: IneligibleReason) -> FieldContext {
-            FieldContext(element: element, rule: rule, role: role, verdict: reason)
+            let context = FieldContext(element: element, rule: rule, role: role, verdict: reason)
+            context.terminalReadable = terminalReadable
+            return context
         }
 
         if role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole { return rejected(.secureField) }
@@ -97,7 +101,10 @@ struct FieldReader {
         if identifiers.contains(where: SecretFieldHints.namesPaymentOrOneTimeCode) { return rejected(.secureField) }
         let editsWholeDocument = try isEditableDocument(element, role: role)
         let isEditableWeb = attributes[kAXEditableAncestorAttribute] != nil || editsWholeDocument
-        guard Self.textRoles.contains(role) || isEditableWeb else { return rejected(.notTextInput) }
+        guard Self.textRoles.contains(role) || isEditableWeb else {
+            terminalReadable = TerminalScreenSources.readability(nil, in: app)
+            return rejected(.notTextInput)
+        }
         let label = try label(attributes)
         let labels = [kAXPlaceholderValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute]
             .compactMap { AXDecode.string(attributes[$0]) }
@@ -116,7 +123,9 @@ struct FieldReader {
         if Self.mailAddressFields.contains(identifier) || ancestry.inSaveOrOpenPanel { return rejected(.excludedField) }
 
         var terminalSource: (any TerminalScreenSource)?
-        switch try TerminalScreenSources.choose(app: app, element: element, role: role, domClasses: domClasses) {
+        let terminalChoice = try TerminalScreenSources.choose(app: app, element: element, role: role, domClasses: domClasses)
+        terminalReadable = TerminalScreenSources.readability(terminalChoice, in: app)
+        switch terminalChoice {
         case .notTerminal: break
         case .unsupported: return rejected(.terminalShell)
         case .source(let source):
@@ -138,6 +147,7 @@ struct FieldReader {
 
         let context = FieldContext(element: element, rule: rule, role: role, verdict: nil)
         context.terminalSource = terminalSource
+        context.terminalReadable = terminalReadable
         context.label = label
         context.language = AXDecode.nonEmptyString(attributes[AXName.language])
         let window = AXDecode.element(attributes[kAXWindowAttribute]) ?? ancestry.window

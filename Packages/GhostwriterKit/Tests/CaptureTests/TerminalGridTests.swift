@@ -8,7 +8,7 @@ import Testing
     private static let ghosttyPty = PtyWindowSize(rows: 54, columns: 169, pixelWidth: 2712, pixelHeight: 1636)
 
     @Test func fitsARetinaPaneWithPadding() throws {
-        let grid = try #require(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty]))
+        let grid = try #require(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty], displayScale: 2))
         #expect(grid.origin == CGPoint(x: 78, y: 114))
         #expect(grid.cell == CGSize(width: 8, height: 15))
         #expect(grid.rows == 54)
@@ -20,7 +20,7 @@ import Testing
     @Test func fitsATerminalThatReportsPoints() throws {
         let frame = CGRect(x: 100, y: 200, width: 570, height: 346)
         let pty = PtyWindowSize(rows: 24, columns: 80, pixelWidth: 560, pixelHeight: 336)
-        let grid = try #require(TerminalGrid.fit(frame: frame, sizes: [pty]))
+        let grid = try #require(TerminalGrid.fit(frame: frame, sizes: [pty], displayScale: 2))
         #expect(grid.cell == CGSize(width: 7, height: 14))
         #expect(grid.origin == CGPoint(x: 105, y: 205))
     }
@@ -32,33 +32,56 @@ import Testing
             PtyWindowSize(rows: 27, columns: 84, pixelWidth: 1353, pixelHeight: 812),
             PtyWindowSize(rows: 27, columns: 84, pixelWidth: 1353, pixelHeight: 815),
         ]
-        let grid = try #require(TerminalGrid.fit(frame: frame, sizes: sizes))
+        let grid = try #require(TerminalGrid.fit(frame: frame, sizes: sizes, displayScale: 2))
         #expect(grid.rows == 27)
         #expect(grid.origin == CGPoint(x: 757.5, y: 524.5))
         #expect(grid.cell == CGSize(width: 8, height: 15))
     }
 
+    @Test func picksThePanesOwnPtyOverOneThatFitsOnlyAtAnotherScale() throws {
+        let frame = CGRect(x: 0, y: 0, width: 904, height: 549)
+        let own = PtyWindowSize(rows: 36, columns: 112, pixelWidth: 1800, pixelHeight: 1090)
+        let other = PtyWindowSize(rows: 36, columns: 113, pixelWidth: 2712, pixelHeight: 1647)
+        let grid = try #require(TerminalGrid.fit(frame: frame, sizes: [other, own], displayScale: 2))
+        #expect(grid.rows == 36)
+        #expect(grid.columns == 112)
+        #expect(grid.cell == CGSize(width: 8, height: 15))
+        #expect(grid.origin == CGPoint(x: 2, y: 2))
+    }
+
+    @Test func rejectsAPtyThatFitsOnlyAtThreeTimesOnATwoTimesDisplay() {
+        let frame = CGRect(x: 0, y: 0, width: 904, height: 549)
+        let pty = PtyWindowSize(rows: 36, columns: 113, pixelWidth: 2712, pixelHeight: 1647)
+        #expect(TerminalGrid.fit(frame: frame, sizes: [pty], displayScale: 2) == nil)
+        #expect(TerminalGrid.fit(frame: frame, sizes: [pty], displayScale: 3) != nil)
+    }
+
+    @Test func triesOnlyPointsOnAOneTimesDisplay() {
+        #expect(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty], displayScale: 1) == nil)
+    }
+
     @Test func rejectsAnAmbiguousCellHeight() {
         let pty = PtyWindowSize(rows: 20, columns: 80, pixelWidth: 640, pixelHeight: 625)
-        #expect(TerminalGrid.fit(frame: CGRect(x: 0, y: 0, width: 650, height: 630), sizes: [pty]) == nil)
+        #expect(TerminalGrid.fit(frame: CGRect(x: 0, y: 0, width: 650, height: 630), sizes: [pty], displayScale: 2) == nil)
     }
 
     @Test func rejectsZeroPixelSizes() {
         let pty = PtyWindowSize(rows: 24, columns: 80, pixelWidth: 0, pixelHeight: 0)
-        #expect(TerminalGrid.fit(frame: CGRect(x: 0, y: 0, width: 570, height: 346), sizes: [pty]) == nil)
+        #expect(TerminalGrid.fit(frame: CGRect(x: 0, y: 0, width: 570, height: 346), sizes: [pty], displayScale: 2) == nil)
     }
 
     @Test func rejectsAFrameMuchLargerThanThePty() {
         let pty = PtyWindowSize(rows: 24, columns: 80, pixelWidth: 560, pixelHeight: 336)
-        #expect(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [pty]) == nil)
+        #expect(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [pty], displayScale: 2) == nil)
     }
 
     @Test func rejectsAPtyLargerThanTheFrame() {
-        #expect(TerminalGrid.fit(frame: CGRect(x: 0, y: 0, width: 600, height: 400), sizes: [Self.ghosttyPty]) == nil)
+        let frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        #expect(TerminalGrid.fit(frame: frame, sizes: [Self.ghosttyPty], displayScale: 2) == nil)
     }
 
     @Test func noCellOutsideTheGrid() throws {
-        let grid = try #require(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty]))
+        let grid = try #require(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty], displayScale: 2))
         #expect(grid.cellRect(row: 54, column: 0) == nil)
         #expect(grid.cellRect(row: 0, column: 169) == nil)
         #expect(grid.cellRect(row: -1, column: 0) == nil)
@@ -88,7 +111,7 @@ import Testing
     }
 
     @Test func caretAfterTheLastColumnSitsAtTheRightEdge() throws {
-        let grid = try #require(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty]))
+        let grid = try #require(TerminalGrid.fit(frame: Self.ghosttyFrame, sizes: [Self.ghosttyPty], displayScale: 2))
         #expect(grid.caretRect(row: 0, column: 169) == CGRect(x: 78 + 169 * 8, y: 114, width: 1, height: 15))
         #expect(grid.caretRect(row: 0, column: 170) == nil)
         #expect(grid.caretRect(row: 54, column: 0) == nil)

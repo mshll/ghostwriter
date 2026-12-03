@@ -44,10 +44,25 @@ enum TerminalSourceChoice {
     case notTerminal
     case unsupported
     case source(any TerminalScreenSource)
+
+    var isReadable: Bool? {
+        switch self {
+        case .notTerminal: nil
+        case .unsupported: false
+        case .source: true
+        }
+    }
 }
 
 enum TerminalScreenSources {
     private static let xtermInputClass = "xterm-helper-textarea"
+
+    /// Whether a listed terminal showed a screen that can be read; nil for any other app. A focused element
+    /// that is no text input counts as not readable.
+    static func readability(_ choice: TerminalSourceChoice?, in app: AppTarget) -> Bool? {
+        guard AppCatalog.terminals.contains(app.identity.bundleID) else { return nil }
+        return choice?.isReadable ?? false
+    }
 
     static func choose(
         app: AppTarget, element: AXElement, role: String, domClasses: [String]
@@ -58,7 +73,9 @@ enum TerminalScreenSources {
         guard AppCatalog.terminals.contains(app.identity.bundleID) else { return .notTerminal }
         switch TerminalCapability.of(role: role, parameterizedAttributes: try element.parameterizedAttributeNames()) {
         case .bounds: return .source(AXBoundsTerminalSource())
-        case .grid: return .source(GridTerminalSource())
+        case .grid:
+            let scrollBar = try GridTerminalSource.scrollBar(in: element.element(kAXParentAttribute))
+            return scrollBar == nil ? .unsupported : .source(GridTerminalSource())
         case .none: return .unsupported
         }
     }
@@ -162,7 +179,8 @@ struct OrcaTerminalSource: TerminalScreenSource {
 
 /// For terminals that give their screen text but no character bounds. The caret cell comes from the pty's window
 /// size laid over the pane's frame, which holds only when the text is exactly the visible screen: a screen with
-/// scrollback is refused, since its text does not tell how far it is scrolled.
+/// scrollback is refused, since its text does not tell how far it is scrolled. Only a pane in a scroll area with a
+/// vertical scroll bar can show that it has none.
 struct GridTerminalSource: TerminalScreenSource {
     static let maxScreenLength = 100_000
     /// The text comes from a cache the terminal refreshes every 500 ms.
@@ -179,9 +197,9 @@ struct GridTerminalSource: TerminalScreenSource {
               (screen as NSString).length <= Self.maxScreenLength,
               let prompt = TerminalAgentPrompt.find(in: screen, cursor: nil)
         else { return .ineligible(.terminalShell) }
-        guard let grid = TerminalGrid.fit(frame: frame, sizes: PtyWindowSizes.of(pid: app.identity.pid)) else {
-            return .ineligible(.unreadable)
-        }
+        guard let scale = TerminalGrid.displayScale(containing: frame),
+              let grid = TerminalGrid.fit(frame: frame, sizes: PtyWindowSizes.of(pid: app.identity.pid), displayScale: scale)
+        else { return .ineligible(.unreadable) }
         guard Self.screenFits(screen, rows: grid.rows, columns: grid.columns) else { return .ineligible(.terminalShell) }
 
         let text = screen as NSString
@@ -214,14 +232,16 @@ struct GridTerminalSource: TerminalScreenSource {
         ))
     }
 
-    /// The scroll bar of the pane's scroll area shows a value indicator exactly when there is scrollback. Without
-    /// a scroll bar to check, scrollback cannot be ruled out.
-    private func mayHaveScrollback(_ parent: AXElement?) throws(AXFailure) -> Bool {
-        guard let parent else { return true }
+    static func scrollBar(in parent: AXElement?) throws(AXFailure) -> AXElement? {
+        guard let parent else { return nil }
         let attributes = try parent.values([kAXRoleAttribute, kAXVerticalScrollBarAttribute])
-        guard AXDecode.string(attributes[kAXRoleAttribute]) == kAXScrollAreaRole,
-              let scrollBar = AXDecode.element(attributes[kAXVerticalScrollBarAttribute])
-        else { return true }
+        guard AXDecode.string(attributes[kAXRoleAttribute]) == kAXScrollAreaRole else { return nil }
+        return AXDecode.element(attributes[kAXVerticalScrollBarAttribute])
+    }
+
+    /// The scroll bar shows a value indicator exactly when there is scrollback.
+    private func mayHaveScrollback(_ parent: AXElement?) throws(AXFailure) -> Bool {
+        guard let scrollBar = try Self.scrollBar(in: parent) else { return true }
         guard let children = try scrollBar.value(kAXChildrenAttribute) as? [AnyObject] else { return true }
         for child in children {
             guard let role = try AXDecode.element(child)?.string(kAXRoleAttribute), role != kAXValueIndicatorRole else {

@@ -11,6 +11,8 @@ public final class FocusTracker {
     public var onDiagnostics: ((ReadDiagnostics) -> Void)?
     /// Called when the frontmost app reports that another of its windows took focus.
     public var onFocusedWindowChange: ((AppIdentity) -> Void)?
+    /// Called when a read finds whether a terminal's focused element gives a screen Ghostwriter can read.
+    public var onTerminalReadability: ((_ bundleID: String, _ readable: Bool) -> Void)?
     public var includesOwnApp = false {
         didSet {
             guard includesOwnApp != oldValue, isRunning else { return }
@@ -110,6 +112,7 @@ public final class FocusTracker {
             app, rule: rule(for: app.identity.bundleID), readsTerminalAgentPrompts: readsTerminalAgentPrompts
         )
         onDiagnostics?(outcome.diagnostics)
+        reportTerminalReadability(outcome, for: app)
         scheduleLaggingReread(after: outcome.rereadAfter)
         guard case .field(let snapshot) = outcome.result, siteReason(snapshot) == nil else { return nil }
         return snapshot
@@ -274,6 +277,7 @@ public final class FocusTracker {
             diagnostics.reason = reason
         }
         onDiagnostics?(diagnostics)
+        reportTerminalReadability(outcome, for: app)
         guard isRunning, app == target else { return }
         if outcome.retrySoon { pollUntilField() }
         scheduleLaggingReread(after: outcome.rereadAfter)
@@ -293,6 +297,11 @@ public final class FocusTracker {
         case .ineligible(let reason): publishUnfocused(app.identity, reason)
         case .timedOut: publishUnfocused(app.identity, .unreadable)
         }
+    }
+
+    private func reportTerminalReadability(_ outcome: ReadOutcome, for app: AppTarget) {
+        guard let readable = outcome.terminalReadable else { return }
+        onTerminalReadability?(app.identity.bundleID, readable)
     }
 
     /// Key-driven reads return their snapshot without publishing it, so the re-read is what publishes the text

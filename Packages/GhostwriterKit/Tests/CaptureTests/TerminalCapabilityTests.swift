@@ -1,4 +1,5 @@
 import ApplicationServices
+import GWCore
 import Testing
 @testable import Capture
 
@@ -30,5 +31,26 @@ import Testing
     @Test func noStringForRangeIsUnsupported() {
         #expect(TerminalCapability.of(role: kAXTextAreaRole, parameterizedAttributes: [Self.boundsForRange]) == .none)
         #expect(TerminalCapability.of(role: kAXTextAreaRole, parameterizedAttributes: []) == .none)
+    }
+}
+
+@Suite struct WebContentPreparationTests {
+    private static func app(_ bundleID: String) -> AppTarget {
+        AppTarget(identity: AppIdentity(bundleID: bundleID, name: "Test", pid: 1))
+    }
+
+    @Test(arguments: ["co.zeit.hyper", "org.tabby", "com.mitchellh.ghostty", "com.apple.Terminal"])
+    func terminalsAreNotPrepared(_ bundleID: String) {
+        #expect(!CaptureWorker.preparesWebContent(Self.app(bundleID), rule: AppRule(bundleID: bundleID)))
+    }
+
+    @Test(arguments: [AppCatalog.orca, "com.tinyspeck.slackmacgap"])
+    func otherAppsArePrepared(_ bundleID: String) {
+        #expect(CaptureWorker.preparesWebContent(Self.app(bundleID), rule: AppRule(bundleID: bundleID)))
+    }
+
+    @Test func excludedAppsAreNotPrepared() {
+        let rule = AppRule(bundleID: "com.tinyspeck.slackmacgap", completionsEnabled: false)
+        #expect(!CaptureWorker.preparesWebContent(Self.app("com.tinyspeck.slackmacgap"), rule: rule))
     }
 }
