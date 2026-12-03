@@ -91,7 +91,7 @@ Turn off macOS's own inline predictions so they do not compete: System Settings 
 | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>`</kbd> | Turn suggestions off or on |
 | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>`</kbd> | Pause in the current app for 15 minutes |
 
-Tab and the key above Tab act only while a suggestion shows. At other times they type as usual. You can change every key in Settings > Shortcuts, and the proofread key in Settings > Selection Actions.
+Tab and the key above Tab act only while a suggestion shows. At other times they type as usual. You can change every key in Settings > Shortcuts, and the proofread key in Settings > Typos.
 
 ## Models
 
@@ -133,7 +133,7 @@ For the actions on selected text, the `{ai: …}` snippet placeholder, and the g
 <details>
 <summary><strong>How much battery does it use?</strong></summary>
 
-On battery, in Low Power Mode or when the Mac is hot, Ghostwriter does less work while you type through a suggestion. Settings > Model can also give shorter suggestions or switch to a smaller model on battery.
+On battery, in Low Power Mode or when the Mac is hot, Ghostwriter does less work while you type through a suggestion. Settings > Suggestions can also give shorter suggestions or switch to a smaller model on battery.
 </details>
 
 <details>

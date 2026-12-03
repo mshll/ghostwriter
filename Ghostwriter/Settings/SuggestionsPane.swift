@@ -1,4 +1,5 @@
 import GWCore
+import IOKit.ps
 import SwiftUI
 
 struct SuggestionsPane: View {
@@ -41,20 +42,9 @@ struct SuggestionsPane: View {
             }
 
             Section {
-                SettingRow(SuggestionsSetting.typoFixes, isOn: $preferences.typoFixesEnabled)
-                SettingRow(SuggestionsSetting.autoFix, isOn: $preferences.autoFixTypos)
-                    .disabled(!preferences.typoFixesEnabled)
-                SettingRow(SuggestionsSetting.sentenceCheck, isOn: $preferences.sentenceTypoCheck)
-                    .disabled(!preferences.typoFixesEnabled)
-                SettingRow(SuggestionsSetting.holdBack, isOn: $preferences.suppressOnTypo)
-                SettingRow(SuggestionsSetting.ignoredWords) {
-                    IgnoredWordsButton(words: $preferences.ignoredTypoWords)
-                }
                 SettingRow(SuggestionsSetting.emoji, isOn: $preferences.emojiEnabled)
             } header: {
-                Text("Typos and emoji")
-            } footer: {
-                Text("Typos are checked on this Mac with the system dictionary and the suggestion model. Words you often write are never flagged.")
+                Text("Emoji")
             }
 
             Section {
@@ -69,6 +59,8 @@ struct SuggestionsPane: View {
             } header: {
                 Text("Appearance")
             }
+
+            BatterySection()
 
             Section {
                 PracticeField(text: $practiceText, placeholder: "Type the start of a sentence and pause\u{2026}")
@@ -112,6 +104,36 @@ private struct SuggestionPreview: View {
     }
 }
 
+private struct BatterySection: View {
+    @Environment(Preferences.self) private var preferences
+    @State private var onBattery = PowerSource.isOnBattery
+
+    var body: some View {
+        @Bindable var preferences = preferences
+        Section {
+            SettingRow(SuggestionsSetting.onDemand, isOn: $preferences.batteryOnDemandOnly)
+            SettingRow(SuggestionsSetting.shorterOnBattery, isOn: $preferences.batteryShorterCompletions)
+            SettingRow(SuggestionsSetting.smallerModel, isOn: $preferences.batterySmallerModel)
+        } header: {
+            Text("On battery power")
+        } footer: {
+            Text(onBattery
+                 ? "This Mac is on battery now, so these settings are active."
+                 : "This Mac is plugged in. These settings apply when it runs on battery.")
+        }
+        .onAppear { onBattery = PowerSource.isOnBattery }
+    }
+}
+
+private enum PowerSource {
+    static var isOnBattery: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
+        else { return false }
+        return (type as String) == kIOPMBatteryPowerKey
+    }
+}
+
 extension CompletionLength {
     var wordRange: String {
         switch self {
@@ -126,7 +148,7 @@ extension CompletionLength {
 
 enum SuggestionsSetting: SettingKey {
     case showSuggestions, length, insideText, drafts, punctuation, space, escape
-    case typoFixes, autoFix, sentenceCheck, holdBack, ignoredWords, emoji, opacity, keyHint, tryIt
+    case emoji, opacity, keyHint, onDemand, shorterOnBattery, smallerModel, tryIt
 
     var text: SettingText {
         switch self {
@@ -137,44 +159,13 @@ enum SuggestionsSetting: SettingKey {
         case .punctuation: SettingText("Take punctuation with the next word", subtitle: "Accepting one word also takes a comma or period attached to it.", keywords: ["accept", "comma", "period"])
         case .space: SettingText("Take the space after the next word", keywords: ["accept"])
         case .escape: SettingText("When you press Escape", keywords: ["esc", "dismiss", "pause", "hide"])
-        case .typoFixes: SettingText("Suggest fixes for typos", subtitle: "Underlines a misspelled word and shows the fix below the line. Tab applies it; Esc stops flagging that word.", keywords: ["spelling", "correction", "autocorrect"])
-        case .autoFix: SettingText("Fix obvious typos as you type", subtitle: "Only when the dictionary and the model agree. Press Esc right after to undo and keep your word.", keywords: ["spelling", "autocorrect", "automatic"])
-        case .sentenceCheck: SettingText("Check each sentence when it ends", subtitle: "Offers fixes for typos you typed past.", keywords: ["spelling", "sentence", "period"])
-        case .ignoredWords: SettingText("Words not flagged", subtitle: "Words you kept with Esc or by undoing a fix.", keywords: ["ignore", "dictionary", "spelling", "learn"])
-        case .holdBack: SettingText("Hold back suggestions after a likely typo", keywords: ["spelling"])
         case .emoji: SettingText("Suggest emoji", subtitle: "Type a colon and a word, for example :smile, to pick an emoji.", keywords: ["colon", "smile"])
         case .opacity: SettingText("Suggestion opacity", keywords: ["transparency", "ghost", "grey", "gray", "appearance"])
         case .keyHint: SettingText("Show the accept key after a suggestion", keywords: ["tab", "hint", "keycap", "hide"])
+        case .onDemand: SettingText("Only suggest when asked", subtitle: "Suggestions appear only when you press the Suggest Now shortcut.", keywords: ["battery", "power", "on demand"])
+        case .shorterOnBattery: SettingText("Shorter suggestions on battery", subtitle: "Short suggestions finish sooner and use less power.", keywords: ["battery", "power"])
+        case .smallerModel: SettingText("Use a smaller model", subtitle: "Switches to the smallest downloaded model. Faster and lighter, with somewhat weaker suggestions.", keywords: ["battery", "power"])
         case .tryIt: SettingText("Try it here")
-        }
-    }
-}
-
-private struct IgnoredWordsButton: View {
-    @Binding var words: [String]
-    @State private var isShowing = false
-
-    var body: some View {
-        Button(words.isEmpty ? "None" : "\(words.count) \(words.count == 1 ? "word" : "words")\u{2026}") {
-            isShowing = true
-        }
-        .disabled(words.isEmpty)
-        .popover(isPresented: $isShowing, arrowEdge: .bottom) {
-            List {
-                ForEach(words, id: \.self) { word in
-                    HStack {
-                        Text(word)
-                        Spacer()
-                        Button("Remove", systemImage: "minus.circle.fill") {
-                            words.removeAll { $0 == word }
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(width: 240, height: min(CGFloat(words.count) * 28 + 20, 320))
         }
     }
 }

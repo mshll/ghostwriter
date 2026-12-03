@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Raw values are the `ghostwriter://settings/<pane>` argument.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, suggestions, shortcuts
+    case general, suggestions, typos, shortcuts
     case model, context, personalization
     case apps, snippets, selectionActions
     case statistics, privacy, updates
@@ -12,7 +12,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     /// About is not here; the sidebar pins it to its foot.
     static let groups: [[SettingsPane]] = [
-        [.general, .suggestions, .shortcuts],
+        [.general, .suggestions, .typos, .shortcuts],
         [.model, .context, .personalization],
         [.apps, .snippets, .selectionActions],
         [.statistics, .privacy, .updates],
@@ -22,6 +22,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .suggestions: "Suggestions"
+        case .typos: "Typos"
         case .shortcuts: "Shortcuts"
         case .model: "Model"
         case .context: "Context"
@@ -44,6 +45,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "How Ghostwriter starts, and what it needs from macOS."
         case .suggestions: "When suggestions appear, how long they run, and how you accept them."
+        case .typos: "Fixes for misspelled words, and proofreading in any app."
         case .shortcuts: "Keys that accept a suggestion, and shortcuts that work in any app."
         case .model: "The model on this Mac that writes your suggestions."
         case .context: "What Ghostwriter may read so a suggestion fits what you\u{2019}re writing."
@@ -62,6 +64,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape.fill"
         case .suggestions: "text.cursor"
+        case .typos: "textformat.abc.dottedunderline"
         case .shortcuts: "keyboard.fill"
         case .model: "cpu.fill"
         case .context: "text.viewfinder"
@@ -82,6 +85,7 @@ extension SettingsPane {
         switch self {
         case .general: GeneralSetting.allCases.map(\.text)
         case .suggestions: SuggestionsSetting.allCases.map(\.text)
+        case .typos: TyposSetting.allCases.map(\.text)
         case .shortcuts: ShortcutsSetting.allCases.map(\.text)
         case .model: ModelSetting.allCases.map(\.text)
         case .context: ContextSetting.allCases.map(\.text)

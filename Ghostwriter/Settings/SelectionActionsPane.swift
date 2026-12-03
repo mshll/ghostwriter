@@ -1,5 +1,4 @@
 import Actions
-import Input
 import KeyboardShortcuts
 import SwiftUI
 
@@ -18,30 +17,6 @@ struct SelectionActionsPane: View {
                 .disabled(!preferences.selectionActionsEnabled)
                 SettingRow(SelectionActionsSetting.toolbarOnSelect, isOn: $preferences.showsSelectionActionsOnSelect)
                 .disabled(!preferences.selectionActionsEnabled)
-            }
-
-            Section {
-                SettingRow(SelectionActionsSetting.proofread, isOn: $preferences.proofreadEnabled)
-                SettingRow(SelectionActionsSetting.proofreadOnTap, isOn: $preferences.proofreadsOnTap)
-                    .disabled(!preferences.proofreadEnabled)
-                SettingRow(
-                    SelectionActionsSetting.proofreadTapKey,
-                    subtitle: preferences.proofreadTapKey == .function
-                        ? "Set \u{201C}Press \u{1F310} key to\u{201D} to \u{201C}Do Nothing\u{201D} in Keyboard settings." : nil
-                ) {
-                    Picker("Key", selection: $preferences.proofreadTapKey) {
-                        ForEach(TapKey.allCases) { Text($0.displayName).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                }
-                .disabled(!preferences.proofreadEnabled || !preferences.proofreadsOnTap)
-                SettingRow(SelectionActionsSetting.proofreadShortcut) {
-                    KeyboardShortcuts.Recorder(for: .proofread)
-                }
-                .disabled(!preferences.proofreadEnabled)
-            } header: {
-                Text("Proofread")
             }
 
             Section {
@@ -98,12 +73,11 @@ private struct AvailabilityRow: View {
 
 enum SelectionActionsSetting: SettingKey, Hashable {
     case offer, shortcut, toolbarOnSelect
-    case proofread, proofreadOnTap, proofreadTapKey, proofreadShortcut
     case action(WritingAction)
     case translateInto
 
     nonisolated static var allCases: [Self] {
-        [.offer, .shortcut, .toolbarOnSelect, .proofread, .proofreadOnTap, .proofreadTapKey, .proofreadShortcut] + WritingAction.allCases.map(Self.action) + [.translateInto]
+        [.offer, .shortcut, .toolbarOnSelect] + WritingAction.allCases.map(Self.action) + [.translateInto]
     }
 
     var text: SettingText {
@@ -111,10 +85,6 @@ enum SelectionActionsSetting: SettingKey, Hashable {
         case .offer: SettingText("Offer actions for selected text", subtitle: "Select text in any app and press the shortcut to rephrase, fix, shorten or translate it with Apple Intelligence, on this Mac.", keywords: ["apple intelligence", "rewrite", "rephrase"])
         case .shortcut: SettingText("Shortcut", keywords: ["hotkey"])
         case .toolbarOnSelect: SettingText("Show the toolbar when you select text", subtitle: "The toolbar appears once you stop selecting. Typing, clicking elsewhere or Esc hides it.", keywords: ["popup", "selection"])
-        case .proofread: SettingText("Proofread", subtitle: "Fixes spelling, grammar and punctuation in the text around the cursor, or in the selection. Only words with mistakes change. Do it again or press Esc right after to undo.", keywords: ["typo", "spelling", "grammar", "autocorrect", "correct"])
-        case .proofreadOnTap: SettingText("Proofread when you tap a key on its own", keywords: ["modifier", "command", "tap"])
-        case .proofreadTapKey: SettingText("Key to tap", keywords: ["modifier", "command", "option", "fn"])
-        case .proofreadShortcut: SettingText("Proofread shortcut", keywords: ["hotkey"])
         case .action(let action): SettingText(action.title)
         case .translateInto: SettingText("Translate into", keywords: ["language", "translation"])
         }

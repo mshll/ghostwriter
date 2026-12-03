@@ -20,15 +20,16 @@ enum Diagnostics {
             Paste from other apps: \(onOff(appState.clipboardAccessAllowed)), macOS inline predictions: \(onOff(appState.macOSPredictionsEnabled))
             Suggestions: \(onOff(preferences.completionsEnabled)) in \(preferences.appScope.title.lowercased()), \
             terminal agents \(onOff(preferences.terminalAgentPrompts)), length \(preferences.completionLength.title), \
-            inside text \(onOff(preferences.midLineEnabled)), drafts \(onOff(preferences.draftEnabled)), \
-            typo fixes \(onOff(preferences.typoFixesEnabled)), auto-fix \(onOff(preferences.autoFixTypos)), sentence check \(onOff(preferences.sentenceTypoCheck)), emoji \(onOff(preferences.emojiEnabled))
+            inside text \(onOff(preferences.midLineEnabled)), drafts \(onOff(preferences.draftEnabled)), emoji \(onOff(preferences.emojiEnabled))
+            Typos: fixes \(onOff(preferences.typoFixesEnabled)), auto-fix \(onOff(preferences.autoFixTypos)), sentence check \(onOff(preferences.sentenceTypoCheck)), \
+            proofread \(onOff(preferences.proofreadEnabled)) (tap \(preferences.proofreadsOnTap ? preferences.proofreadTapKey.rawValue : "off"))
             Context: window text \(onOff(preferences.screenContextEnabled)), \
             recent window \(onOff(preferences.recentWindowEnabled)), screenshots \(onOff(preferences.ocrEnabled)), \
             clipboard \(onOff(preferences.clipboardContextEnabled))
             Personalization: learning \(onOff(preferences.recordWriting)), strength \(preferences.personalizationStrength)
             Battery: on demand \(onOff(preferences.batteryOnDemandOnly)), shorter \(onOff(preferences.batteryShorterCompletions)), \
             smaller model \(onOff(preferences.batterySmallerModel))
-            Selection actions: \(onOff(preferences.selectionActionsEnabled)), proofread \(onOff(preferences.proofreadEnabled)) (tap \(preferences.proofreadsOnTap ? preferences.proofreadTapKey.rawValue : "off")), Apple Intelligence \(WritingAssistant.isAvailable ? "available" : "unavailable")
+            Selection actions: \(onOff(preferences.selectionActionsEnabled)), Apple Intelligence \(WritingAssistant.isAvailable ? "available" : "unavailable")
             Database: \(appState.databaseError == nil ? "ok" : "unavailable")
             """
     }

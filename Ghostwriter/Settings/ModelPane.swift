@@ -1,5 +1,4 @@
 import Inference
-import IOKit.ps
 import SwiftUI
 
 struct ModelPane: View {
@@ -55,8 +54,6 @@ struct ModelPane: View {
                     }
                 }
             }
-
-            BatterySection()
         }
         .onAppear(perform: library.refresh)
         .confirmationDialog(
@@ -269,38 +266,8 @@ private struct ModelInUseRow: View {
     }
 }
 
-private struct BatterySection: View {
-    @Environment(Preferences.self) private var preferences
-    @State private var onBattery = PowerSource.isOnBattery
-
-    var body: some View {
-        @Bindable var preferences = preferences
-        Section {
-            SettingRow(ModelSetting.onDemand, isOn: $preferences.batteryOnDemandOnly)
-            SettingRow(ModelSetting.shorterOnBattery, isOn: $preferences.batteryShorterCompletions)
-            SettingRow(ModelSetting.smallerModel, isOn: $preferences.batterySmallerModel)
-        } header: {
-            Text("On battery power")
-        } footer: {
-            Text(onBattery
-                 ? "This Mac is on battery now, so these settings are active."
-                 : "This Mac is plugged in. These settings apply when it runs on battery.")
-        }
-        .onAppear { onBattery = PowerSource.isOnBattery }
-    }
-}
-
-private enum PowerSource {
-    static var isOnBattery: Bool {
-        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
-        else { return false }
-        return (type as String) == kIOPMBatteryPowerKey
-    }
-}
-
 enum ModelSetting: SettingKey {
-    case modelInUse, models, found, ownModels, onDemand, shorterOnBattery, smallerModel
+    case modelInUse, models, found, ownModels
 
     var text: SettingText {
         switch self {
@@ -308,9 +275,6 @@ enum ModelSetting: SettingKey {
         case .models: SettingText("Models", keywords: ["download", "gemma", "gguf", "delete"])
         case .found: SettingText("Found on this Mac", keywords: ["lm studio", "ollama", "hugging face", "llama.cpp", "gguf"])
         case .ownModels: SettingText("Your own models", subtitle: "Drop a base (pretrained, not instruct or chat) .gguf file into the Models folder, then refresh. Ghostwriter continues text, so base models work best.", keywords: ["gguf", "custom", "folder"])
-        case .onDemand: SettingText("Only suggest when asked", subtitle: "Suggestions appear only when you press the Suggest Now shortcut.", keywords: ["battery", "power", "on demand"])
-        case .shorterOnBattery: SettingText("Shorter suggestions on battery", subtitle: "Short suggestions finish sooner and use less power.", keywords: ["battery", "power"])
-        case .smallerModel: SettingText("Use a smaller model", subtitle: "Switches to the smallest downloaded model. Faster and lighter, with somewhat weaker suggestions.", keywords: ["battery", "power"])
         }
     }
 }
