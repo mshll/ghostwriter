@@ -4,7 +4,7 @@ import SwiftUI
 /// A window of pages stepped through with Next, Back and the dots. Return goes on, Esc closes.
 enum TourLayout {
     static let width: CGFloat = 560
-    static let pageHeight: CGFloat = 338
+    static let pageHeight: CGFloat = 352
     static let stageHeight: CGFloat = 252
     static let footerHeight: CGFloat = 64
 }
