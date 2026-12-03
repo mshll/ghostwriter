@@ -85,9 +85,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
         )
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        if let content = window.contentViewController?.view {
-            window.setContentSize(content.fittingSize)
-        }
         window.center()
         whatsNewWindow = window
         present(window)

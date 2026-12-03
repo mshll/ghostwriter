@@ -4,9 +4,9 @@ import SwiftUI
 /// A window of pages stepped through with Next, Back and the dots. Return goes on, Esc closes.
 enum TourLayout {
     static let width: CGFloat = 560
-    static let pageHeight: CGFloat = 366
-    static let stageHeight: CGFloat = 280
-    static let titlebarHeight: CGFloat = 28
+    static let pageHeight: CGFloat = 338
+    static let stageHeight: CGFloat = 252
+    static let footerHeight: CGFloat = 64
 }
 
 struct TourView<Page: View>: View {
@@ -27,11 +27,14 @@ struct TourView<Page: View>: View {
                 ))
                 .frame(width: TourLayout.width, height: TourLayout.pageHeight, alignment: .top)
                 .clipped()
-                .background(alignment: .top) { TourBackdrop().frame(height: TourLayout.stageHeight) }
             TourFooter(index: index, count: pageCount, show: show, close: close)
         }
         .frame(width: TourLayout.width)
-        .ignoresSafeArea()
+        .background(alignment: .top) {
+            TourBackdrop()
+                .frame(height: TourLayout.stageHeight)
+                .ignoresSafeArea()
+        }
     }
 
     private func show(_ target: Int) {
@@ -78,7 +81,7 @@ private struct TourFooter: View {
         }
         .controlSize(.large)
         .padding(.horizontal, 20)
-        .padding(.bottom, 20)
+        .frame(height: TourLayout.footerHeight)
     }
 }
 
@@ -113,8 +116,7 @@ struct TourFeaturePage<Demo: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             demo
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, TourLayout.titlebarHeight)
+                .frame(maxWidth: .infinity)
                 .frame(height: TourLayout.stageHeight)
             VStack(spacing: 6) {
                 Text(title)
@@ -164,7 +166,7 @@ struct TourChangesPage: View {
             }
         }
         .padding(.horizontal, 64)
-        .padding(.top, 64)
+        .padding(.top, 36)
     }
 }
 
