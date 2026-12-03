@@ -1988,7 +1988,7 @@ final class CompletionCoordinator {
             var position = caretUTF16
             var selection = isTerminal ? nil : FocusedSelection.range(in: pid)
             if collapsingSelection {
-                if let range = selection, !range.isEmpty, FocusedSelection.select(range.upperBound..<range.upperBound, in: pid) {
+                if let range = selection, !range.isEmpty, await FocusedSelection.select(range.upperBound..<range.upperBound, in: pid) {
                     selection = range.upperBound..<range.upperBound
                 } else if arrowsAreSafe {
                     await TextInserter.moveCaret(by: 1, in: pid)
@@ -2009,9 +2009,9 @@ final class CompletionCoordinator {
             }
             var deleted = false
             /// True when Accessibility set the range; false when it left the caret where it was, for arrow keys.
-            func select(_ range: Range<Int>) -> Bool? {
+            func select(_ range: Range<Int>) async -> Bool? {
                 guard let start = base else { return false }
-                if FocusedSelection.select((start + range.lowerBound)..<(start + range.upperBound), in: pid) { return true }
+                if await FocusedSelection.select((start + range.lowerBound)..<(start + range.upperBound), in: pid) { return true }
                 base = nil
                 guard arrowsAreSafe else { return nil }
                 return FocusedSelection.range(in: pid) == (start + position)..<(start + position) ? false : nil
@@ -2032,7 +2032,7 @@ final class CompletionCoordinator {
             for step in placed {
                 switch step {
                 case .moveCaret(let offset, let target):
-                    guard let moved = select(target..<target) else {
+                    guard let moved = await select(target..<target) else {
                         self?.stopEditing("the caret went elsewhere")
                         return
                     }
@@ -2042,7 +2042,7 @@ final class CompletionCoordinator {
                     await TextInserter.deleteBackward(count: count, in: pid)
                     deleted = true
                 case .select(let count, let range, let expected):
-                    guard let selected = select(range) else {
+                    guard let selected = await select(range) else {
                         self?.stopEditing("the caret went elsewhere")
                         return
                     }

@@ -10,8 +10,9 @@ public enum FocusedSelection {
         return range(of: field)
     }
 
-    /// Selects `range` and reads the selection back: true only when the app now reports exactly that range.
-    public static func select(_ range: Range<Int>, in pid: pid_t) -> Bool {
+    /// Selects `range` and waits for the app to report exactly that range. Chromium-based apps apply the change a few
+    /// milliseconds after accepting it, so reading it back at once would see the old selection.
+    public static func select(_ range: Range<Int>, in pid: pid_t, timeout: Duration = .milliseconds(300)) async -> Bool {
         guard let field = focusedField(in: pid),
               let value = AXDecode.rangeValue(CFRange(location: range.lowerBound, length: range.count)) else { return false }
         let error = field.set(kAXSelectedTextRangeAttribute, value)
@@ -19,7 +20,7 @@ public enum FocusedSelection {
             log.debug("Setting the selection failed: \(error.rawValue)")
             return false
         }
-        return self.range(of: field) == range
+        return await wait(timeout: timeout) { self.range(of: field) == range }
     }
 
     /// Waits until the app reports an empty selection at `offset`; false when it has not within `timeout`.
@@ -28,10 +29,11 @@ public enum FocusedSelection {
     }
 
     /// Waits until the selected text is `text`, or the app does not say what it is; false when it says something
-    /// else at `timeout`.
+    /// else at `timeout`. An empty answer is something else: Chromium-based apps report an empty selection until a
+    /// new one lands.
     public static func waitForSelectedText(_ text: String, in pid: pid_t, timeout: Duration = .milliseconds(300)) async -> Bool {
         await wait(timeout: timeout) {
-            guard let selected = selectedText(in: pid), !selected.isEmpty else { return true }
+            guard let selected = selectedText(in: pid) else { return true }
             return selected == text
         }
     }
