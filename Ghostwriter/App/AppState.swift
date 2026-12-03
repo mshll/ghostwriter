@@ -90,6 +90,7 @@ final class AppState {
         }
     }
     var lastFieldApp: AppIdentity?
+    var unreadableTerminals: Set<String> = []
 
     var modelStatus: ModelStatus = .notInstalled
     var accessibilityGranted = false

@@ -67,3 +67,63 @@ import Testing
         #expect(!presence(after: [.willSleep, .screensDidSleep, .sessionDidResignActive, .appActivated]).isAway)
     }
 }
+
+@Suite struct LaggingRereadTests {
+    private let lag: Duration = .milliseconds(550)
+
+    @Test func rereadsALaggingReadAfterInput() {
+        var reread = LaggingReread()
+        reread.noteInput()
+        #expect(reread.delay(for: lag) == lag)
+    }
+
+    @Test func theRereadWithoutNewInputEndsTheChain() {
+        var reread = LaggingReread()
+        reread.noteInput()
+        _ = reread.delay(for: lag)
+        #expect(reread.delay(for: lag) == nil)
+    }
+
+    @Test func inputAfterSchedulingGivesOneMoreReread() {
+        var reread = LaggingReread()
+        reread.noteInput()
+        _ = reread.delay(for: lag)
+        reread.noteInput()
+        reread.noteInput()
+        #expect(reread.delay(for: lag) == lag)
+        #expect(reread.delay(for: lag) == nil)
+    }
+
+    @Test func aReadThatDoesNotLagKeepsTheInputForTheNextOne() {
+        var reread = LaggingReread()
+        reread.noteInput()
+        #expect(reread.delay(for: nil) == nil)
+        #expect(reread.delay(for: lag) == lag)
+    }
+
+    @Test func noInputNoReread() {
+        var reread = LaggingReread()
+        #expect(reread.delay(for: lag) == nil)
+    }
+
+    @Test func aFiredRereadPublishesOnce() {
+        var reread = LaggingReread()
+        let beforeFiring = reread.takePublish()
+        reread.fired()
+        let first = reread.takePublish()
+        let second = reread.takePublish()
+        #expect(!beforeFiring)
+        #expect(first)
+        #expect(!second)
+    }
+
+    @Test func resettingDropsAPendingPublish() {
+        var reread = LaggingReread()
+        reread.noteInput()
+        reread.fired()
+        reread = LaggingReread()
+        let publishes = reread.takePublish()
+        #expect(!publishes)
+        #expect(reread.delay(for: lag) == nil)
+    }
+}
