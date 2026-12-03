@@ -289,11 +289,65 @@ import Testing
         #expect(!GhostLayout.runsPastLineEnd(", October", snapshot: line, screen: screen, font: font.font))
         var lineEnd = line
         lineEnd.textAfter = "\nThanks"
-        #expect(!GhostLayout.runsPastLineEnd(suggestion, snapshot: lineEnd, screen: screen, font: font.font))
+        #expect(GhostLayout.runsPastLineEnd(suggestion, snapshot: lineEnd, screen: screen, font: font.font))
         var singleLineField = line
         singleLineField.fieldFrame.size.height = 30
         singleLineField.caretRect.origin.y = singleLineField.fieldFrame.minY + 7
         #expect(!GhostLayout.runsPastLineEnd(suggestion, snapshot: singleLineField, screen: screen, font: font.font))
+    }
+
+    private func oneLineTextArea(before: String, wraps: Bool = true) -> FieldSnapshot {
+        let field = CGRect(x: 100, y: 40, width: 300, height: 30)
+        var snapshot = snapshot(before: before, lineTail: before, field: field)
+        snapshot.caretRect.origin.y = field.minY + 7
+        snapshot.wrapsLines = wraps
+        return snapshot
+    }
+
+    @Test func suggestionPastTheEndOfAOneLineTextAreaWraps() {
+        let line = oneLineTextArea(before: "The plan is")
+        let long = " to ship the redesign next week and gather feedback"
+        #expect(GhostLayout.runsPastLineEnd(long, snapshot: line, screen: screen, font: font.font))
+        #expect(!GhostLayout.runsPastLineEnd(" to ship", snapshot: line, screen: screen, font: font.font))
+        #expect(!GhostLayout.runsPastLineEnd(long, snapshot: oneLineTextArea(before: "The plan is", wraps: false), screen: screen, font: font.font))
+    }
+
+    @Test func suggestionPastTheEndOfATwoLineFieldWraps() {
+        var line = oneLineTextArea(before: "The plan is", wraps: false)
+        line.fieldFrame.size.height = 36
+        line.caretRect.origin.y = line.fieldFrame.minY + 18
+        #expect(GhostLayout.runsPastLineEnd(" to ship the redesign next week and gather feedback", snapshot: line, screen: screen, font: font.font))
+    }
+
+    @Test func wrappedLinesBelowTheFieldGetABackdrop() throws {
+        let line = oneLineTextArea(before: "The plan is")
+        let range = line.fieldFrame.minX...line.fieldFrame.maxX
+        let paragraph = GhostLayout.multilineParagraph(caret: line.caretRect, range: range, inset: 5, direction: .leftToRight, font: font)
+        let string = { (text: String) in
+            GhostLayout.multilineString(text, attributes: [.font: font.font], paragraph: paragraph)
+        }
+        let placement = try #require(GhostLayout.multiline(caret: line.caretRect, range: range, screen: screen, font: font, textHeight: 40))
+        let fieldBottom = line.fieldFrame.maxY - placement.frame.minY
+        let below = try #require(GhostLayout.belowFieldRect(
+            string(" to ship the redesign next week and gather feedback"), placement: placement, field: line.fieldFrame
+        ))
+        #expect(below.minY == fieldBottom)
+        #expect(below.maxY >= placement.textRect.minY + 2 * font.lineHeight)
+        #expect(below.minX >= 0 && below.maxX <= placement.frame.width)
+        #expect(GhostLayout.belowFieldRect(string(" to ship"), placement: placement, field: line.fieldFrame) == nil)
+    }
+
+    @Test(arguments: [WritingDirection.leftToRight, .rightToLeft])
+    func singleLineFieldShowsOnlyWholeWordsThatFit(direction: WritingDirection) throws {
+        let caretX: CGFloat = direction == .leftToRight ? 300 : 200
+        let caret = CGRect(x: caretX, y: 47, width: 1, height: 16)
+        let placement = try #require(GhostLayout.singleLine(caret: caret, field: field, screen: screen, direction: direction, font: font))
+        let words = " ship it next week"
+        let shown = GhostLayout.fitting(words, caret: caret, placement: placement, direction: direction, font: font.font)
+        #expect(words.hasPrefix(shown) && !shown.isEmpty && shown.count < words.count)
+        #expect(GhostLayout.textWidth(shown, font: font.font) <= 96)
+        #expect(shown.last == " " || words.dropFirst(shown.count).first == " ")
+        #expect(GhostLayout.fitting(" ok", caret: caret, placement: placement, direction: direction, font: font.font) == " ok")
     }
 
     @Test func caretAtASoftWrapPushesNothingAside() {
@@ -315,7 +369,7 @@ import Testing
         )
         let placement = try #require(GhostLayout.multiline(caret: caret, range: range, screen: screen, font: font, textHeight: 20))
         let view = GhostTextView(frame: CGRect(origin: .zero, size: placement.frame.size))
-        view.update(text: string, in: placement.textRect, clip: placement.textClip, backdrop: nil, hint: nil)
+        view.update(text: string, in: placement.textRect, clip: placement.textClip, backdrops: [], hint: nil)
         let ink = try #require(inkExtent(view))
         if direction == .leftToRight {
             #expect(abs(ink.lowerBound - 100) < 2)
@@ -487,7 +541,7 @@ import Testing
         #expect(placement.frame.minY > field.maxY)
         #expect(!placement.frame.intersects(field))
         #expect(placement.frame.width < field.width)
-        #expect(placement.backdrop?.rect == CGRect(origin: .zero, size: placement.frame.size))
+        #expect(placement.backdrops.map(\.rect) == [CGRect(origin: .zero, size: placement.frame.size)])
     }
 
     @Test func besideFieldRightToLeftSitsAtTheFieldsRightEdge() throws {

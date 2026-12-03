@@ -77,7 +77,7 @@ public final class GhostOverlay {
             panel.setFrame(frame, display: false)
         }
         ghostView.update(
-            text: string, in: placement.textRect, clip: placement.textClip, backdrop: placement.backdrop, hint: placement.hint
+            text: string, in: placement.textRect, clip: placement.textClip, backdrops: placement.backdrops, hint: placement.hint
         )
         if !panel.isVisible {
             reveal(panel, fading: ghostView)
@@ -295,7 +295,6 @@ public final class GhostOverlay {
         ) else { return nil }
         var attributes = attributes
         attributes[.paragraphStyle] = GhostLayout.singleLineParagraph(snapshot.direction)
-        let string = NSMutableAttributedString(string: text, attributes: attributes)
         let range = placement.frame.minX...placement.frame.maxX
         guard let rest = GhostLayout.restOfLine(
             snapshot,
@@ -303,19 +302,24 @@ public final class GhostOverlay {
             font: font.font,
             suggestionWidth: GhostLayout.textWidth(text, font: font.font)
         ) else {
+            let shown = GhostLayout.fitting(
+                text, caret: snapshot.caretRect, placement: placement, direction: snapshot.direction, font: font.font
+            )
+            guard shown.contains(where: { !$0.isWhitespace }) else { return nil }
             if let hint, let color = attributes[.foregroundColor] as? NSColor,
                let origin = GhostLayout.hintOrigin(
-                   key: hint, textWidth: GhostLayout.textWidth(text, font: font.font), caret: snapshot.caretRect,
+                   key: hint, textWidth: GhostLayout.textWidth(shown, font: font.font), caret: snapshot.caretRect,
                    placement: placement, lineHeight: font.lineHeight, direction: snapshot.direction
                ) {
                 placement.hint = GhostHint(key: hint, origin: origin, color: color)
             }
-            return (string, placement)
+            return (NSAttributedString(string: shown, attributes: attributes), placement)
         }
+        let string = NSMutableAttributedString(string: text, attributes: attributes)
         let (backdrop, hostColor) = pushAside(snapshot, restWidth: rest.hiddenWidth, placement: placement, font: font)
         attributes[.foregroundColor] = hostColor
         string.append(NSAttributedString(string: rest.pushed, attributes: attributes))
-        placement.backdrop = backdrop
+        placement.backdrops.append(backdrop)
         return (string, placement)
     }
 
@@ -325,8 +329,7 @@ public final class GhostOverlay {
         placement: GhostPlacement,
         font: GhostFont
     ) -> (GhostBackdrop, hostColor: NSColor) {
-        backgrounds.sample(snapshot)
-        let background = backgrounds.color(for: snapshot).map(Self.nsColor) ?? Self.fallbackBackground
+        let background = background(for: snapshot)
         let rect = GhostLayout.backdropRect(
             caret: snapshot.caretRect,
             frame: placement.frame,
@@ -336,6 +339,11 @@ public final class GhostOverlay {
             font: font
         )
         return (GhostBackdrop(rect: rect, color: background), Self.hostTextColor(snapshot.style, background: background))
+    }
+
+    private func background(for snapshot: FieldSnapshot) -> NSColor {
+        backgrounds.sample(snapshot)
+        return backgrounds.color(for: snapshot).map(Self.nsColor) ?? Self.fallbackBackground
     }
 
     /// Native text views draw on the text background colour; used until a screen sample arrives.
@@ -399,7 +407,7 @@ public final class GhostOverlay {
                 value: hostColor,
                 range: NSRange(location: string.length - pushedLength, length: pushedLength)
             )
-            placement.backdrop = backdrop
+            placement.backdrops.append(backdrop)
         } else if let hint, !ghost.contains(where: \.isNewline), let color = attributes[.foregroundColor] as? NSColor {
             let textWidth = GhostLayout.textWidth(ghost, font: font.font)
             if textWidth + GhostLayout.hintGap + Keycap.width(hint) <= firstLineRoom,
@@ -409,6 +417,10 @@ public final class GhostOverlay {
                ) {
                 placement.hint = GhostHint(key: hint, origin: origin, color: color)
             }
+        }
+        if snapshot.wrapsLines, snapshot.fieldFrame.height >= 1,
+           let below = GhostLayout.belowFieldRect(string, placement: placement, field: snapshot.fieldFrame) {
+            placement.backdrops.insert(GhostBackdrop(rect: below, color: background(for: snapshot)), at: 0)
         }
         return (string, placement)
     }

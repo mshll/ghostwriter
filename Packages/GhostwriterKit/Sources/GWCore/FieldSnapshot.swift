@@ -83,6 +83,9 @@ public struct FieldSnapshot: Sendable, Hashable {
     /// The field holds more text before or after what was read: the read text starts or ends inside a paragraph.
     public var textBeforeIsCut = false
     public var textAfterIsCut = false
+    /// The field breaks long lines onto the next one, as a text area does, rather than scrolling sideways. A growing
+    /// composer can still be one line tall.
+    public var wrapsLines = false
 
     public init(
         id: FieldID,
