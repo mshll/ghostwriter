@@ -54,6 +54,22 @@ import Testing
         #expect(first("__fire__")?.emoji == "🔥")
     }
 
+    @Test(arguments: [("støp", "🛑"), ("kißs", "💋")])
+    func aTypoOnALetterOutsideASCIIIsOneEdit(query: String, emoji: String) {
+        #expect(Self.index.search(query, limit: 8).map(\.emoji).contains(emoji))
+    }
+
+    @Test func typoToleranceCountsCharactersNotBytes() {
+        let index = EmojiIndex(tsv: "🍞\t1\tbrød\tbread\tloaf", maxVersion: 16)
+        #expect(index.search("brod", limit: 8).map(\.emoji) == ["🍞"])
+        #expect(index.search("brøxy", limit: 8).isEmpty)
+    }
+
+    @Test func shorterPrefixMatchLeadsByCharacterCount() {
+        let index = EmojiIndex(tsv: "🥖\t1\tbaguette\tbrxyz\t\n🍞\t1\tbread\tbrøt\t", maxVersion: 16)
+        #expect(index.search("br", limit: 8).map(\.emoji) == ["🍞", "🥖"])
+    }
+
     @Test func noMatchIsEmpty() {
         #expect(Self.index.search("zzqxj", limit: 8).isEmpty)
         #expect(Self.index.search("___", limit: 8).isEmpty)
