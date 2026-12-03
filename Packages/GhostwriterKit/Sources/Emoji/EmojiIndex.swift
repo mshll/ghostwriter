@@ -10,15 +10,10 @@ public struct EmojiMatch: Sendable, Hashable {
 public final class EmojiIndex: Sendable {
     private static let log = Logger.gw("Emoji")
 
-    public static let shared: EmojiIndex = {
-        let maxVersion = supportedVersion(on: ProcessInfo.processInfo.operatingSystemVersion)
-        do {
-            return EmojiIndex(tsv: try bundledTSV(), maxVersion: maxVersion)
-        } catch {
-            log.error("Emoji data could not be read: \(error.localizedDescription, privacy: .public)")
-            return EmojiIndex(tsv: "", maxVersion: maxVersion)
-        }
-    }()
+    public static let shared = EmojiIndex(
+        tsv: bundledTSV(),
+        maxVersion: supportedVersion(on: ProcessInfo.processInfo.operatingSystemVersion)
+    )
 
     private let entries: [Entry]
     private let shortcodes: TokenTable
@@ -70,11 +65,18 @@ public final class EmojiIndex: Sendable {
         longestToken = self.fuzzy.map(\.text.count).max() ?? 0
     }
 
-    static func bundledTSV() throws -> String {
-        guard let url = Bundle.module.url(forResource: "emoji", withExtension: "tsv") else {
-            throw CocoaError(.fileNoSuchFile)
+    static func bundledTSV(searching directories: [URL?] = [Bundle.main.resourceURL, Bundle(for: EmojiIndex.self).resourceURL]) -> String {
+        let bundles = directories.lazy.compactMap { $0.flatMap { Bundle(url: $0.appending(path: "GhostwriterKit_Emoji.bundle")) } }
+        guard let url = bundles.compactMap({ $0.url(forResource: "emoji", withExtension: "tsv") }).first else {
+            log.error("Emoji data not found")
+            return ""
         }
-        return try String(contentsOf: url, encoding: .utf8)
+        do {
+            return try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            log.error("Emoji data could not be read: \(error.localizedDescription, privacy: .public)")
+            return ""
+        }
     }
 
     public func search(_ query: String, limit: Int, recent: [String] = []) -> [EmojiMatch] {

@@ -3,14 +3,7 @@ import Testing
 @testable import Emoji
 
 @Suite struct EmojiSearchTests {
-    static let index: EmojiIndex = {
-        do {
-            return EmojiIndex(tsv: try EmojiIndex.bundledTSV(), maxVersion: 16)
-        } catch {
-            Issue.record(error)
-            return EmojiIndex(tsv: "", maxVersion: 16)
-        }
-    }()
+    static let index = EmojiIndex(tsv: EmojiIndex.bundledTSV(), maxVersion: 16)
 
     private func first(_ query: String, recent: [String] = []) -> EmojiMatch? {
         Self.index.search(query, limit: 8, recent: recent).first
