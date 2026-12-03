@@ -1642,9 +1642,10 @@ final class CompletionCoordinator {
     private static let emojiChoices = 8
 
     private func showEmojiStrip(in snapshot: FieldSnapshot) -> Bool {
-        guard let emoji else { return false }
+        guard let emoji, let first = emoji.query.first else { return false }
+        let query = String(first) + emoji.query.dropFirst().replacingOccurrences(of: "-", with: "_")
         return overlay.showEmojiStrip(
-            emoji.choices, selected: emoji.selected, query: emoji.query.replacingOccurrences(of: "-", with: "_"), key: Self.hintName(acceptKey(for: snapshot)), for: snapshot
+            emoji.choices, selected: emoji.selected, query: query, key: Self.hintName(acceptKey(for: snapshot)), for: snapshot
         ) { [weak self] index in
             self?.pickEmoji(index)
         }
