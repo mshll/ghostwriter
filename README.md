@@ -29,7 +29,7 @@ Press Tab. That's the interface. Tab takes the next word, and the key above Tab 
 - **Snippets.** Short triggers for long text: type `;addr` to insert your address. Placeholders: `{date}`, `{time}`, `{clipboard}`, `{cursor}` and `{ai: instruction}`.
 - **Your rules for each app.** Run in every app or only in the apps you choose. Turn suggestions off, stop recording, change the insertion method or add instructions for one app.
 - **Typo fixes.** A misspelled word gets a red wavy underline, and a card below the line shows your sentence with the fixes in place: Tab applies them all, Esc keeps your words. Names and words you write often are left alone. Optionally, obvious typos are fixed as you type and marked in green; Esc right after undoes the fix.
-- **Emoji.** Type `:smile` and a row of emoji opens under it: the arrow keys choose, Tab or Return inserts. Emoji you used recently come first.
+- **Emoji.** Type a colon and a shortcode, name or keyword, such as `:sob`, `:+1` or `:tada`, and a row of emoji opens under it: the arrow keys choose, Tab or Return inserts. Emoji you used recently move up.
 - **Coming from Cotypist?** Import your recorded writing, instructions and per-app settings during setup or from Settings > Personalization. macOS asks you to allow access to Cotypist's data once.
 
 ## Privacy
@@ -179,6 +179,7 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 - [SQLCipher](https://www.zetetic.net/sqlcipher/) encrypts the database. Copyright (c) 2025, ZETETIC LLC, under the [SQLCipher Community Edition license](https://github.com/sqlcipher/SQLCipher.swift/blob/master/LICENSE.md).
 - [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) records the global shortcuts.
 - [Sparkle](https://sparkle-project.org) installs updates.
+- [Emojibase](https://github.com/milesj/emojibase), [gemoji](https://github.com/github/gemoji), [iamcal emoji-data](https://github.com/iamcal/emoji-data) and [Unicode CLDR](https://cldr.unicode.org) supply the emoji keywords and shortcodes.
 - Model files come from [Google's Gemma](https://ai.google.dev/gemma) family, quantized by [mradermacher](https://huggingface.co/mradermacher).
 
 ## License

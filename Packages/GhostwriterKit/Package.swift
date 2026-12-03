@@ -19,6 +19,7 @@ let package = Package(
         .library(name: "ScreenContext", targets: ["ScreenContext"]),
         .library(name: "Actions", targets: ["Actions"]),
         .library(name: "Proofing", targets: ["Proofing"]),
+        .library(name: "Emoji", targets: ["Emoji"]),
         .library(name: "CotypistImport", targets: ["CotypistImport"]),
         .executable(name: "gw-eval", targets: ["gw-eval"]),
         .executable(name: "gw-axprobe", targets: ["gw-axprobe"]),
@@ -56,6 +57,13 @@ let package = Package(
         .target(name: "Actions", dependencies: ["GWCore"], swiftSettings: swift6),
         .target(name: "Proofing", dependencies: ["GWCore"], swiftSettings: swift6),
         .target(
+            name: "Emoji",
+            dependencies: ["GWCore"],
+            resources: [.copy("Resources/emoji.tsv")],
+            // Search runs on every keystroke on the main actor: unoptimized it takes tens of milliseconds per query.
+            swiftSettings: swift6 + [.unsafeFlags(["-O"], .when(configuration: .debug))]
+        ),
+        .target(
             name: "CotypistImport",
             dependencies: [
                 "GWCore", "Memory", "Prompting",
@@ -79,6 +87,7 @@ let package = Package(
         .testTarget(name: "OverlayTests", dependencies: ["Overlay"], swiftSettings: swift6),
         .testTarget(name: "ActionsTests", dependencies: ["Actions"], swiftSettings: swift6),
         .testTarget(name: "ProofingTests", dependencies: ["Proofing"], swiftSettings: swift6),
+        .testTarget(name: "EmojiTests", dependencies: ["Emoji"], swiftSettings: swift6),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext"], swiftSettings: swift6),
         .testTarget(
             name: "CotypistImportTests",
