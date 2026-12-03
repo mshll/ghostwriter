@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windows.showOnboarding(OnboardingStep.from(preferences.onboardingStep ?? .welcome))
         } else if !appState.accessibilityGranted {
             windows.showOnboarding([.access])
+        } else if preferences.seenWhatsNew != WhatsNew.release {
+            windows.showWhatsNew()
         }
     }
 
@@ -131,6 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "onboarding":
             let first = argument.flatMap(OnboardingStep.init(rawValue:)) ?? .welcome
             windows.showOnboarding(OnboardingStep.from(first))
+        case "whats-new":
+            windows.showWhatsNew()
         #if DEBUG
         case "debug-selection-actions":
             selectionActions.present(

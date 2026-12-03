@@ -28,12 +28,28 @@ import Testing
         #expect(!overlay.isVisible)
     }
 
-    @Test func pickerNeedsRowsAndACaret() {
+    @Test func emojiStripNeedsChoicesAndACaret() {
         let overlay = GhostOverlay()
-        let caret = CGRect(x: 100, y: 100, width: 1, height: 18)
-        #expect(!overlay.showPicker([], near: caret) { _ in })
-        #expect(!overlay.showPicker([PickerItem(title: "a")], near: .zero) { _ in })
-        #expect(!overlay.isPickerVisible)
+        let field = CGRect(x: 100, y: 100, width: 400, height: 40)
+        let placed = snapshot(caret: CGRect(x: 100, y: 100, width: 1, height: 18), field: field)
+        #expect(!overlay.showEmojiStrip([], selected: 0, query: "fi", key: "tab", for: placed) { _ in })
+        let choice = EmojiChoice(emoji: "🔥", name: "fire")
+        #expect(!overlay.showEmojiStrip([choice], selected: 0, query: "fi", key: "tab", for: snapshot(caret: .zero, field: field)) { _ in })
+        #expect(!overlay.isEmojiStripVisible)
+    }
+
+    @Test func keycapFollowsAGhostThatFitsOnTheCaretLine() {
+        let field = CGRect(x: 100, y: 100, width: 400, height: 200)
+        let caret = CGRect(x: 160, y: 104, width: 1, height: 16)
+        let overlay = GhostOverlay()
+        defer { overlay.hide() }
+        #expect(overlay.show(" world", for: snapshot(caret: caret, field: field), multiline: true, hint: "tab"))
+        #expect(overlay.ghostView.hint?.key == "tab")
+        #expect(overlay.show(" world", for: snapshot(caret: caret, field: field), multiline: false, hint: "tab"))
+        #expect(overlay.ghostView.hint?.key == "tab")
+        let long = String(repeating: " and then some more words", count: 8)
+        #expect(overlay.show(long, for: snapshot(caret: caret, field: field), multiline: true, hint: "tab"))
+        #expect(overlay.ghostView.hint == nil)
     }
 
     @Test func multilineGhostMidLineCoversTheRestOfTheCaretLine() throws {
@@ -273,11 +289,65 @@ import Testing
         #expect(!GhostLayout.runsPastLineEnd(", October", snapshot: line, screen: screen, font: font.font))
         var lineEnd = line
         lineEnd.textAfter = "\nThanks"
-        #expect(!GhostLayout.runsPastLineEnd(suggestion, snapshot: lineEnd, screen: screen, font: font.font))
+        #expect(GhostLayout.runsPastLineEnd(suggestion, snapshot: lineEnd, screen: screen, font: font.font))
         var singleLineField = line
         singleLineField.fieldFrame.size.height = 30
         singleLineField.caretRect.origin.y = singleLineField.fieldFrame.minY + 7
         #expect(!GhostLayout.runsPastLineEnd(suggestion, snapshot: singleLineField, screen: screen, font: font.font))
+    }
+
+    private func oneLineTextArea(before: String, wraps: Bool = true) -> FieldSnapshot {
+        let field = CGRect(x: 100, y: 40, width: 300, height: 30)
+        var snapshot = snapshot(before: before, lineTail: before, field: field)
+        snapshot.caretRect.origin.y = field.minY + 7
+        snapshot.wrapsLines = wraps
+        return snapshot
+    }
+
+    @Test func suggestionPastTheEndOfAOneLineTextAreaWraps() {
+        let line = oneLineTextArea(before: "The plan is")
+        let long = " to ship the redesign next week and gather feedback"
+        #expect(GhostLayout.runsPastLineEnd(long, snapshot: line, screen: screen, font: font.font))
+        #expect(!GhostLayout.runsPastLineEnd(" to ship", snapshot: line, screen: screen, font: font.font))
+        #expect(!GhostLayout.runsPastLineEnd(long, snapshot: oneLineTextArea(before: "The plan is", wraps: false), screen: screen, font: font.font))
+    }
+
+    @Test func suggestionPastTheEndOfATwoLineFieldWraps() {
+        var line = oneLineTextArea(before: "The plan is", wraps: false)
+        line.fieldFrame.size.height = 36
+        line.caretRect.origin.y = line.fieldFrame.minY + 18
+        #expect(GhostLayout.runsPastLineEnd(" to ship the redesign next week and gather feedback", snapshot: line, screen: screen, font: font.font))
+    }
+
+    @Test func wrappedLinesBelowTheFieldGetABackdrop() throws {
+        let line = oneLineTextArea(before: "The plan is")
+        let range = line.fieldFrame.minX...line.fieldFrame.maxX
+        let paragraph = GhostLayout.multilineParagraph(caret: line.caretRect, range: range, inset: 5, direction: .leftToRight, font: font)
+        let string = { (text: String) in
+            GhostLayout.multilineString(text, attributes: [.font: font.font], paragraph: paragraph)
+        }
+        let placement = try #require(GhostLayout.multiline(caret: line.caretRect, range: range, screen: screen, font: font, textHeight: 40))
+        let fieldBottom = line.fieldFrame.maxY - placement.frame.minY
+        let below = try #require(GhostLayout.belowFieldRect(
+            string(" to ship the redesign next week and gather feedback"), placement: placement, field: line.fieldFrame
+        ))
+        #expect(below.minY == fieldBottom)
+        #expect(below.maxY >= placement.textRect.minY + 2 * font.lineHeight)
+        #expect(below.minX >= 0 && below.maxX <= placement.frame.width)
+        #expect(GhostLayout.belowFieldRect(string(" to ship"), placement: placement, field: line.fieldFrame) == nil)
+    }
+
+    @Test(arguments: [WritingDirection.leftToRight, .rightToLeft])
+    func singleLineFieldShowsOnlyWholeWordsThatFit(direction: WritingDirection) throws {
+        let caretX: CGFloat = direction == .leftToRight ? 300 : 200
+        let caret = CGRect(x: caretX, y: 47, width: 1, height: 16)
+        let placement = try #require(GhostLayout.singleLine(caret: caret, field: field, screen: screen, direction: direction, font: font))
+        let words = " ship it next week"
+        let shown = GhostLayout.fitting(words, caret: caret, placement: placement, direction: direction, font: font.font)
+        #expect(words.hasPrefix(shown) && !shown.isEmpty && shown.count < words.count)
+        #expect(GhostLayout.textWidth(shown, font: font.font) <= 96)
+        #expect(shown.last == " " || words.dropFirst(shown.count).first == " ")
+        #expect(GhostLayout.fitting(" ok", caret: caret, placement: placement, direction: direction, font: font.font) == " ok")
     }
 
     @Test func caretAtASoftWrapPushesNothingAside() {
@@ -299,7 +369,7 @@ import Testing
         )
         let placement = try #require(GhostLayout.multiline(caret: caret, range: range, screen: screen, font: font, textHeight: 20))
         let view = GhostTextView(frame: CGRect(origin: .zero, size: placement.frame.size))
-        view.update(text: string, in: placement.textRect, clip: placement.textClip, backdrop: nil)
+        view.update(text: string, in: placement.textRect, clip: placement.textClip, backdrops: [], hint: nil)
         let ink = try #require(inkExtent(view))
         if direction == .leftToRight {
             #expect(abs(ink.lowerBound - 100) < 2)
@@ -471,7 +541,7 @@ import Testing
         #expect(placement.frame.minY > field.maxY)
         #expect(!placement.frame.intersects(field))
         #expect(placement.frame.width < field.width)
-        #expect(placement.backdrop?.rect == CGRect(origin: .zero, size: placement.frame.size))
+        #expect(placement.backdrops.map(\.rect) == [CGRect(origin: .zero, size: placement.frame.size)])
     }
 
     @Test func besideFieldRightToLeftSitsAtTheFieldsRightEdge() throws {
@@ -525,9 +595,18 @@ import Testing
         #expect(!panel.frame.flippedVertically(primaryScreenHeight: primaryHeight).intersects(field))
     }
 
-    @Test func typoMarkIsNotDrawnAtAnEstimatedCaret() {
+    @Test func marksAreNotDrawnAtAnEstimatedCaret() {
         let overlay = GhostOverlay()
-        #expect(!overlay.showTypoFix(word: "teh", closing: " ", correction: "the", for: snapshot(before: "Hello teh ")))
+        let target = MarkTarget(word: "teh", rect: nil, untilCaret: "teh ")
+        #expect(overlay.showMarks([target], style: .offered, for: snapshot(before: "Hello teh ")) == 0)
+    }
+
+    @Test func fixPreviewAtAnEstimatedCaretSitsBelowTheField() throws {
+        let overlay = GhostOverlay()
+        let preview = FixPreview([.init("Hello ", isFix: false), .init("the", isFix: true)])
+        #expect(overlay.showFixPreview(preview, keys: ["tab", "esc"], for: snapshot(before: "Hello teh ")))
+        defer { overlay.hideFixPreview() }
+        #expect(PreviewLayout.line(snapshot(before: "Hello teh "), lineWidth: 50) == field)
     }
 
     @Test func popupAnchorIsTheCaretWhereGhostTextDrawsAtTheCaret() {
@@ -548,10 +627,8 @@ import Testing
     @Test func popupsAtAnEstimatedCaretStayOffTheField() {
         let anchor = PopupAnchor.rect(for: snapshot(before: "Hello there "))
         let size = CGSize(width: 120, height: 22)
-        #expect(!MarkLayout.status(size: size, caret: anchor, screen: screen).intersects(field))
-        #expect(!PickerLayout.frame(size: size, caret: anchor, screen: screen, titleInset: 8).intersects(field))
+        #expect(!ChromeLayout.below(size, anchor: anchor, screen: screen, direction: .leftToRight).intersects(field))
         let low = CGRect(x: 100, y: 760, width: 400, height: 110)
-        #expect(!MarkLayout.status(size: size, caret: low, screen: screen).intersects(low))
-        #expect(!PickerLayout.frame(size: size, caret: low, screen: screen, titleInset: 8).intersects(low))
+        #expect(!ChromeLayout.below(size, anchor: low, screen: screen, direction: .leftToRight).intersects(low))
     }
 }

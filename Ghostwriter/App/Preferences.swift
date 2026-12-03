@@ -112,6 +112,16 @@ final class Preferences {
         ignoredTypoWords = (ignoredTypoWords + [lowered]).sorted()
     }
 
+    /// Most recent first.
+    var recentEmoji: [String] {
+        get { value(\.recentEmoji, default: []) }
+        set { setValue(newValue, \.recentEmoji) }
+    }
+
+    func usedEmoji(_ emoji: String) {
+        recentEmoji = Array(([emoji] + recentEmoji.filter { $0 != emoji }).prefix(24))
+    }
+
     var draftEnabled: Bool {
         get { value(\.draftEnabled, default: true) }
         set { setValue(newValue, \.draftEnabled) }
@@ -262,6 +272,12 @@ final class Preferences {
         set { setValue(newValue, \.hasCompletedOnboarding) }
     }
 
+    /// The last release whose "What's new" window the user has seen.
+    var seenWhatsNew: String? {
+        get { value(\.seenWhatsNew, default: nil) }
+        set { setValue(newValue, \.seenWhatsNew) }
+    }
+
     var onboardingStep: OnboardingStep? {
         get { value(\.onboardingStep, default: nil) }
         set { setValue(newValue, \.onboardingStep) }
@@ -295,7 +311,7 @@ final class Preferences {
         if status != launchAtLoginStatus { launchAtLoginStatus = status }
     }
 
-    private static let keptOnReset: Set<String> = ["hasCompletedOnboarding", "ignoredTypoWords", "selectedModelID"]
+    private static let keptOnReset: Set<String> = ["hasCompletedOnboarding", "ignoredTypoWords", "selectedModelID", "seenWhatsNew"]
 
     func resetAll() {
         for key in defaults.dictionaryRepresentation().keys

@@ -67,7 +67,14 @@ struct GhostPlacement: Equatable {
     var frame: CGRect
     var textRect: CGRect
     var textClip: CGRect
-    var backdrop: GhostBackdrop?
+    var backdrops: [GhostBackdrop] = []
+    var hint: GhostHint?
+}
+
+struct GhostHint: Equatable {
+    var key: String
+    var origin: CGPoint
+    var color: NSColor
 }
 
 struct GhostBackdrop: Equatable {
@@ -149,7 +156,7 @@ enum GhostLayout {
         let rest = String(snapshot.textAfter.prefix { !$0.isNewline })
         guard rest.contains(where: { !$0.isWhitespace }) else { return nil }
         let width = textWidth(rest, font: font)
-        guard holdsSeveralLines(field: snapshot.fieldFrame, caret: snapshot.caretRect) else { return (rest, width) }
+        guard wrapsLines(snapshot) else { return (rest, width) }
         let room = roomOnLine(snapshot, range: range, font: font)
         let end = width > room ? lineEnd(of: rest, font: font, room: room) : rest.endIndex
         let onLine = String(rest[..<end])
@@ -165,12 +172,20 @@ enum GhostLayout {
     }
 
     static func runsPastLineEnd(_ text: String, snapshot: FieldSnapshot, screen: CGRect, font: NSFont) -> Bool {
-        guard snapshot.isMidLine, holdsSeveralLines(field: snapshot.fieldFrame, caret: snapshot.caretRect),
-              let range = horizontalRange(
+        guard wrapsLines(snapshot), let range = horizontalRange(
                   caret: snapshot.caretRect, field: snapshot.fieldFrame, screen: screen, direction: snapshot.direction
               )
         else { return false }
         return textWidth(text, font: font) > roomOnLine(snapshot, range: range, font: font)
+    }
+
+    /// The words of `text` that fit between the caret and the end of a single-line placement's clip.
+    static func fitting(
+        _ text: String, caret: CGRect, placement: GhostPlacement, direction: WritingDirection, font: NSFont
+    ) -> String {
+        let caretX = caret.minX - placement.frame.minX
+        let room = direction == .leftToRight ? placement.textClip.maxX - caretX : caretX - placement.textClip.minX
+        return String(text[..<lineEnd(of: text, font: font, room: room)])
     }
 
     /// Trailing spaces hang past the end, as in the host.
@@ -275,7 +290,7 @@ enum GhostLayout {
             caretX = visibleTextEnd
         }
         let room = snapshot.direction == .leftToRight ? caretX - range.lowerBound : range.upperBound - caretX
-        let wraps = !line.isEmpty && holdsSeveralLines(field: snapshot.fieldFrame, caret: snapshot.caretRect)
+        let wraps = !line.isEmpty && wrapsLines(snapshot)
         let tolerance = max(2, room / 50)
         let starts = wraps ? lineBreaks(in: line) : [line.startIndex]
         var lineStart: (index: Int, width: CGFloat)?
@@ -304,6 +319,10 @@ enum GhostLayout {
 
     static func visible(_ text: Substring) -> Substring {
         text[..<(text.lastIndex { !$0.isWhitespace }.map(text.index(after:)) ?? text.startIndex)]
+    }
+
+    static func wrapsLines(_ snapshot: FieldSnapshot) -> Bool {
+        snapshot.wrapsLines || holdsSeveralLines(field: snapshot.fieldFrame, caret: snapshot.caretRect)
     }
 
     static func holdsSeveralLines(field: CGRect, caret: CGRect) -> Bool {
@@ -345,6 +364,30 @@ enum GhostLayout {
         )
     }
 
+    /// The lines of a wrapped ghost that run below the field, where a growing field has not grown yet and the host
+    /// draws other controls. Nil when every line is inside the field.
+    @MainActor
+    static func belowFieldRect(_ string: NSAttributedString, placement: GhostPlacement, field: CGRect) -> CGRect? {
+        let fieldBottom = (field.maxY - placement.frame.minY).rounded(.down)
+        let storage = NSTextStorage(attributedString: string)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: placement.textRect.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        var lines = CGRect.null
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, used, _, _, _ in
+            let line = CGRect(x: used.minX, y: rect.minY, width: used.width, height: rect.height)
+                .offsetBy(dx: placement.textRect.minX, dy: placement.textRect.minY)
+            if line.maxY > fieldBottom { lines = lines.union(line) }
+        }
+        guard !lines.isNull else { return nil }
+        let minX = max((lines.minX - fieldEdgeInset).rounded(.down), 0)
+        let maxX = min((lines.maxX + fieldEdgeInset).rounded(.up), placement.frame.width)
+        let maxY = min(lines.maxY.rounded(.up), placement.frame.height)
+        return CGRect(x: minX, y: fieldBottom, width: maxX - minX, height: max(maxY - fieldBottom, 0))
+    }
+
     static let besideFieldGap: CGFloat = 4
     static let besideFieldPadding = CGSize(width: 6, height: 3)
 
@@ -376,7 +419,7 @@ enum GhostLayout {
             frame: CGRect(x: x, y: y, width: width, height: height),
             textRect: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: unbounded),
             textClip: inner,
-            backdrop: GhostBackdrop(rect: bounds, color: background)
+            backdrops: [GhostBackdrop(rect: bounds, color: background)]
         )
     }
 }
@@ -388,17 +431,21 @@ public enum PopupAnchor {
     }
 }
 
-enum PickerLayout {
-    static let caretGap: CGFloat = 4
+extension GhostLayout {
+    static let hintGap: CGFloat = 6
 
-    static func frame(size: CGSize, caret: CGRect, screen: CGRect, titleInset: CGFloat) -> CGRect {
-        var x = caret.minX - titleInset
-        var y = caret.maxY + caretGap
-        if y + size.height > screen.maxY {
-            y = caret.minY - caretGap - size.height
+    /// After the ghost's end on the caret's line, or nil when the clip would cut the key.
+    @MainActor
+    static func hintOrigin(
+        key: String, textWidth: CGFloat, caret: CGRect, placement: GhostPlacement, lineHeight: CGFloat, direction: WritingDirection
+    ) -> CGPoint? {
+        let keyWidth = Keycap.width(key)
+        let caretX = caret.minX - placement.frame.minX
+        let x = switch direction {
+        case .leftToRight: caretX + textWidth + hintGap
+        case .rightToLeft: caretX - textWidth - hintGap - keyWidth
         }
-        x = min(max(x, screen.minX), screen.maxX - size.width)
-        y = min(max(y, screen.minY), screen.maxY - size.height)
-        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+        guard x >= placement.textClip.minX, x + keyWidth <= placement.textClip.maxX else { return nil }
+        return CGPoint(x: x.rounded(), y: (placement.textRect.minY + (lineHeight - Keycap.height) / 2).rounded())
     }
 }

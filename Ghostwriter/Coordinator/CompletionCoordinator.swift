@@ -30,7 +30,7 @@ final class CompletionCoordinator {
     /// Web apps read the pasteboard well after Command-V, so the next paste waits.
     private static let pasteSettle: Duration = .milliseconds(150)
     private static let noticeDuration: Duration = .seconds(4)
-    private static let autoFixUndoWindow: Duration = .seconds(5)
+    private static let undoWindow: Duration = .seconds(6)
     private static let knownWordSessions = 3
     private static let maxSentenceTypos = 6
     /// Languages where `gw-eval --typos` measured automatic fixes as right about 98% of the time.
@@ -58,7 +58,7 @@ final class CompletionCoordinator {
     private var suggestion: ActiveSuggestion?
     private var deferred: ActiveSuggestion?
     private var suggestionUsed = false
-    private var emoji: (query: String, choices: [String])?
+    private var emoji: (query: String, choices: [EmojiChoice], selected: Int)?
     private var registeredKeys: Set<HotKey> = []
     private var inFlight: (id: Int, mode: CompletionRequest.Mode, task: Task<Void, Never>)?
     private var lastInline: (field: FieldID, textBefore: String, textAfter: String)?
@@ -85,11 +85,13 @@ final class CompletionCoordinator {
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
-    private var lastProofread: (field: FieldID, correction: Correction)?
     private var notice: Task<Void, Never>?
     private let typoJudge = TypoJudge()
     private var typoCheck: Task<Void, Never>?
-    private var autoFixUndo: (field: FieldID, edit: Proofread, word: String, expiry: Task<Void, Never>)?
+    private var pendingUndo: PendingUndo?
+    private var undoCount = 0
+    /// The keys bound for what is on screen, before the undo key is added to them.
+    private var shownBindings: [(HotKey, @MainActor @Sendable () -> Void)] = []
     private var lastProofreadPrewarm: ContinuousClock.Instant?
     private var proofreadTap = ModifierTapRecognizer(key: nil)
     private var workspaceObserver: (any NSObjectProtocol)?
@@ -246,7 +248,7 @@ final class CompletionCoordinator {
 
     /// The field keeps its focus while another app is in front, but keys pressed now go to that app.
     private func fieldAppLeft() {
-        clearAutoFixUndo()
+        clearPendingUndo()
         endDeleting()
         hideAll()
         cancelGeneration()
@@ -317,7 +319,7 @@ final class CompletionCoordinator {
         recorder.finish()
         autoSelectionTask?.cancel()
         typoCheck?.cancel()
-        clearAutoFixUndo()
+        clearPendingUndo()
         endDeleting()
         if selectionActions.isPassive { selectionActions.dismiss() }
         hideAll()
@@ -382,7 +384,8 @@ final class CompletionCoordinator {
             loadContext(for: snapshot)
         }
         if let current = suggestion {
-            if snapshot.selectedText.isEmpty, var next = current.advanced(to: snapshot.textBefore + typedSinceRead) {
+            if snapshot.selectedText.isEmpty, !endsTypingThrough(snapshot),
+               var next = current.advanced(to: snapshot.textBefore + typedSinceRead) {
                 guard !lagging else {
                     rereadLaggingTerminal(snapshot)
                     return
@@ -490,10 +493,10 @@ final class CompletionCoordinator {
         defer { Self.signposter.endInterval("Key", signpost) }
         proofreadTap.interrupt(keyCode: event.keyCode)
         let pressed = HotKey(keyCode: event.keyCode, modifierFlags: NSEvent.ModifierFlags(rawValue: event.modifiers))
-        guard !registeredKeys.contains(pressed) else { return }
+        guard !registeredKeys.contains(pressed), !isProofreadShortcut(pressed) else { return }
         pointerMovedLast = false
         hideNotice()
-        clearAutoFixUndo()
+        clearPendingUndo()
         if event.kind != .other {
             endDeleting()
         }
@@ -610,7 +613,7 @@ final class CompletionCoordinator {
         proofreadTap.interrupt()
         // A click commits what an input method composes; a scroll leaves it.
         if isClick { keyComposition.end() }
-        clearAutoFixUndo()
+        clearPendingUndo()
         endDeleting()
         guard field != nil else { return }
         typedTail = ""
@@ -997,7 +1000,7 @@ final class CompletionCoordinator {
         let shown = if case .typos(let fixes) = next.kind {
             showTypos(fixes, in: snapshot)
         } else {
-            overlay.show(next.text, for: snapshot, multiline: wraps)
+            overlay.show(next.text, for: snapshot, multiline: wraps, hint: Self.hintName(acceptKey(for: snapshot)))
         }
         guard shown else {
             hideSuggestion()
@@ -1016,7 +1019,10 @@ final class CompletionCoordinator {
     private func hideSuggestion() {
         acceptWatchdog?.cancel()
         acceptWatchdog = nil
-        if case .typos = suggestion?.kind { overlay.hideStatus() }
+        if case .typos = suggestion?.kind {
+            overlay.hideFixPreview()
+            overlay.hideMarks()
+        }
         suggestion = nil
         deferred = nil
         overlay.hide()
@@ -1026,7 +1032,7 @@ final class CompletionCoordinator {
     private func hidePicker() {
         guard emoji != nil else { return }
         emoji = nil
-        overlay.hidePicker()
+        overlay.hideEmojiStrip()
         bindKeys([])
     }
 
@@ -1058,9 +1064,11 @@ final class CompletionCoordinator {
     }
 
     private func bindKeys(_ bindings: [(HotKey, @MainActor @Sendable () -> Void)]) {
+        shownBindings = bindings
         var bindings = bindings
-        if autoFixUndo != nil {
-            bindings.append((.deleteBackward, { [weak self] in self?.undoAutoFix() }))
+        if pendingUndo != nil, preferences.escapeBehavior != .passToApp {
+            bindings.removeAll { $0.0 == .escape }
+            bindings.append((.escape, { [weak self] in self?.undoPending() }))
         }
         let wanted = Set(bindings.map(\.0))
         for key in registeredKeys.subtracting(wanted) {
@@ -1072,6 +1080,15 @@ final class CompletionCoordinator {
         registeredKeys = wanted
     }
 
+    /// The key that takes a suggestion or the offered fixes: the word key, unless this app keeps Tab.
+    private func acceptKey(for snapshot: FieldSnapshot) -> HotKey {
+        rule(for: snapshot).tabAcceptEnabled != false ? preferences.acceptWordKey : preferences.acceptFullKey
+    }
+
+    private static func hintName(_ key: HotKey) -> String {
+        key.displayName.lowercased()
+    }
+
     /// Registered keys never reach `handleKey`, so each press clears what any other key press clears there.
     /// Hot keys fire in whichever app is in front: a press there acts on the field only if that app owns it.
     private func pressed(_ key: HotKey, _ action: () -> Void) {
@@ -1080,7 +1097,7 @@ final class CompletionCoordinator {
             TextInserter.post(key, to: front)
             return
         }
-        if key != .deleteBackward { clearAutoFixUndo() }
+        if key != .escape { clearPendingUndo() }
         action()
     }
 
@@ -1274,21 +1291,32 @@ final class CompletionCoordinator {
 
     // MARK: Typos
 
+    /// A suggestion the user types into would hide an emoji query or a misspelled word the suggestion also holds.
+    private func endsTypingThrough(_ snapshot: FieldSnapshot) -> Bool {
+        guard isTyping else { return false }
+        if preferences.emojiEnabled, EmojiIndex.pendingQuery(in: snapshot.textBefore) != nil { return true }
+        return typoCandidates(in: snapshot) != nil
+    }
+
     private func checkTyposIfNeeded(for snapshot: FieldSnapshot) -> Bool {
+        guard let (candidates, language) = typoCandidates(in: snapshot) else { return false }
+        typoCheck?.cancel()
+        typoCheck = Task { [weak self] in await self?.judge(candidates, in: snapshot, language: language) }
+        return true
+    }
+
+    private func typoCandidates(in snapshot: FieldSnapshot) -> (misspellings: [Misspelling], language: String?)? {
         let rule = rule(for: snapshot)
         guard rule.typoFixesEnabled != false, (rule.typoFixesEnabled ?? preferences.typoFixesEnabled) || preferences.suppressOnTypo,
               snapshot.selectedText.isEmpty, snapshot.kind != .code, snapshot.kind != .terminal,
-              SpellCheck.finishesWord(snapshot.textBefore), !InputSource.isInputMethodActive else { return false }
+              SpellCheck.finishesWord(snapshot.textBefore), !InputSource.isInputMethodActive else { return nil }
         let language = LanguageDetector.language(ofTextBefore: snapshot.textBefore)
         let found = preferences.sentenceTypoCheck && SpellCheck.endsSentence(snapshot.textBefore)
             ? SpellCheck.sentence(endingAt: snapshot.textBefore, language: language)
             : SpellCheck.lastWord(in: snapshot.textBefore, language: language).map { [$0] } ?? []
         let ignored = Set(preferences.ignoredTypoWords)
         let candidates = found.filter { !ignored.contains($0.word.lowercased()) }.suffix(Self.maxSentenceTypos)
-        guard !candidates.isEmpty else { return false }
-        typoCheck?.cancel()
-        typoCheck = Task { [weak self] in await self?.judge(Array(candidates), in: snapshot, language: language) }
-        return true
+        return candidates.isEmpty ? nil : (Array(candidates), language)
     }
 
     private func judge(_ found: [Misspelling], in snapshot: FieldSnapshot, language: String?) async {
@@ -1355,22 +1383,36 @@ final class CompletionCoordinator {
 
     private struct UnscoredContinuation: Error {}
 
+    /// Underlines the misspelled words and shows the text as it reads fixed, in a card below the caret's line.
     private func showTypos(_ fixes: [TypoFix], in snapshot: FieldSnapshot) -> Bool {
-        if fixes.count == 1, let fix = fixes.first, fix.endsText(snapshot.textBefore) {
-            overlay.hideStatus()
-            return overlay.showTypoFix(
-                word: fix.word, closing: String(snapshot.textBefore.suffix(fix.distanceFromEnd)), correction: fix.correction,
-                for: snapshot
-            )
-        }
-        let shown = 3
-        var text = fixes.prefix(shown).map { "\($0.word) → \($0.correction)" }.joined(separator: ", ")
-        if fixes.count > shown { text += " +\(fixes.count - shown)" }
-        let key = rule(for: snapshot).tabAcceptEnabled != false ? preferences.acceptWordKey : preferences.acceptFullKey
-        notice?.cancel()
-        notice = nil
+        clearPendingUndo()
+        hideNotice()
         overlay.hide()
-        return overlay.showStatus(text, detail: "\(key == .tab ? "⇥" : key.displayName) fixes", near: PopupAnchor.rect(for: snapshot))
+        var keys = [Self.hintName(acceptKey(for: snapshot))]
+        if preferences.escapeBehavior != .passToApp { keys.append(Self.hintName(.escape)) }
+        let preview = FixPreview(TypoFix.preview(fixes, in: snapshot.textBefore).map { FixPreview.Segment($0.text, isFix: $0.isFix) })
+        guard overlay.showFixPreview(preview, keys: keys, for: snapshot) else { return false }
+        mark(TypoFix.words(fixes, in: snapshot.textBefore), style: .offered, in: snapshot) { [weak self] in
+            guard case .typos(let shown) = self?.suggestion?.kind else { return false }
+            return shown == fixes
+        }
+        return true
+    }
+
+    /// Underlines `words` at once where they can be measured from the caret, then again with the field's own bounds,
+    /// as long as `stillWanted` holds.
+    private func mark(
+        _ words: [CaretWord], style: MarkStyle, in snapshot: FieldSnapshot, fadeAfter: Duration? = nil,
+        stillWanted: @escaping @MainActor () -> Bool
+    ) {
+        let targets = words.map { MarkTarget(word: $0.word, rect: nil, untilCaret: $0.untilCaret) }
+        overlay.showMarks(targets, style: style, for: snapshot, fadeAfter: fadeAfter)
+        Task { [weak self, tracker] in
+            let rects = await tracker.textBounds(of: words.map(\.span), in: snapshot.id)
+            guard let self, stillWanted() else { return }
+            let located = zip(words, rects).map { MarkTarget(word: $0.word, rect: $1, untilCaret: $0.untilCaret) }
+            overlay.showMarks(located, style: style, for: snapshot, fadeAfter: fadeAfter)
+        }
     }
 
     private func acceptTypos() {
@@ -1378,6 +1420,8 @@ final class CompletionCoordinator {
         hideSuggestion()
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
+        armUndo(.typed(edit, ignoring: []), in: snapshot)
+        markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
         continueAfter(edit, in: snapshot)
     }
 
@@ -1410,50 +1454,112 @@ final class CompletionCoordinator {
     private func autoFix(_ fix: TypoFix, in snapshot: FieldSnapshot) {
         guard let edit = edit(applying: [fix], in: snapshot) else { return }
         recordAcceptance(of: fix.correction, kind: .typo, bundleID: snapshot.app.bundleID)
-        clearAutoFixUndo()
-        let expiry = Task { [weak self] in
-            do {
-                try await Task.sleep(for: Self.autoFixUndoWindow)
-            } catch {
-                return
-            }
-            self?.clearAutoFixUndo()
-        }
-        autoFixUndo = (snapshot.id, edit, fix.word, expiry)
-        bindKeys([])
-        showNotice("\(fix.word) → \(fix.correction)", detail: "⌫ undo", in: snapshot, for: Self.autoFixUndoWindow)
+        armUndo(.typed(edit, ignoring: [fix.word]), in: snapshot)
+        markChanged(TypoFix.correctedWords([fix], in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
         continueAfter(edit, in: snapshot)
     }
 
-    private func undoAutoFix() {
-        guard let undo = autoFixUndo, let snapshot = field else { return }
-        clearAutoFixUndo()
-        guard snapshot.id == undo.field,
-              undo.edit.canRevert(textBefore: snapshot.textBefore + typedSinceRead, selectedText: snapshot.selectedText)
-        else {
-            Self.log.info("Typo fix undo skipped: the text moved")
-            passDeleteBackward(to: snapshot.app.pid)
-            return
+    // MARK: Undo
+
+    private struct PendingUndo {
+        enum Revert {
+            /// Typed over the text before the caret; undoing a fix the user did not choose ignores the word from then on.
+            case typed(Proofread, ignoring: [String])
+            case proofread(Correction)
         }
-        hideAll()
-        cancelGeneration()
-        apply(undo.edit.reverted, in: snapshot)
-        preferences.ignoreTypo(undo.word)
-        showNotice("Kept \u{201C}\(undo.word)\u{201D}", in: snapshot)
+
+        var id: Int
+        var field: FieldID
+        var revert: Revert
+        var expiry: Task<Void, Never>
     }
 
-    private func passDeleteBackward(to pid: pid_t) {
-        enqueueInsertion { await TextInserter.deleteBackward(count: 1, in: pid) }
-        handleKey(KeyEvent(kind: .deleteBackward, keyCode: UInt16(HotKey.deleteBackward.keyCode), modifiers: 0, characters: ""))
+    /// Esc takes back the change while its marks show; any other key, a click or leaving the field keeps it.
+    private func armUndo(_ revert: PendingUndo.Revert, in snapshot: FieldSnapshot, badge: Badge? = nil) {
+        clearPendingUndo()
+        undoCount += 1
+        let id = undoCount
+        let expiry = Task { [weak self] in
+            do {
+                try await Task.sleep(for: Self.undoWindow)
+            } catch {
+                return
+            }
+            guard self?.pendingUndo?.id == id else { return }
+            self?.clearPendingUndo()
+        }
+        pendingUndo = PendingUndo(id: id, field: snapshot.id, revert: revert, expiry: expiry)
+        bindKeys(shownBindings)
+        let hint = undoHint(for: revert)
+        if let badge {
+            showNotice(Badge(badge.text, icon: badge.icon, hint: hint), in: snapshot, for: Self.undoWindow)
+        } else if let hint {
+            showNotice(Badge("Undo", icon: .undo, hint: KeyHint(hint.key)), in: snapshot, for: Self.undoWindow)
+        }
     }
 
-    private func clearAutoFixUndo() {
-        guard let undo = autoFixUndo else { return }
+    private func undoHint(for revert: PendingUndo.Revert) -> KeyHint? {
+        if preferences.escapeBehavior != .passToApp { return KeyHint(Self.hintName(.escape), action: "undo") }
+        guard case .proofread = revert else { return nil }
+        if preferences.proofreadsOnTap { return KeyHint(preferences.proofreadTapKey.displayName.lowercased(), action: "undo") }
+        return KeyboardShortcuts.getShortcut(for: .proofread).map { KeyHint("\($0)", action: "undo") }
+    }
+
+    /// Underlines `words` once the change has reached the field, whose text before the caret then ends with `suffix`.
+    private func markChanged(_ words: [CaretWord], filled: Bool, endingWith suffix: String? = nil, in snapshot: FieldSnapshot) {
+        guard let id = pendingUndo?.id else { return }
+        let landing = insertion
+        Task { [weak self, tracker] in
+            await landing?.value
+            guard self?.pendingUndo?.id == id else { return }
+            do {
+                try await Task.sleep(for: Self.pasteSettle)
+            } catch {
+                return
+            }
+            guard let fresh = await tracker.snapshot(), fresh.id == snapshot.id, suffix.map { fresh.textBefore.hasSuffix($0) } ?? true,
+                  let self, self.pendingUndo?.id == id else { return }
+            self.mark(words, style: .changed(filled: filled), in: fresh, fadeAfter: Self.undoWindow) { [weak self] in
+                self?.pendingUndo?.id == id
+            }
+        }
+    }
+
+    private func undoPending() {
+        guard let undo = pendingUndo else { return }
+        clearPendingUndo()
+        switch undo.revert {
+        case .typed(let edit, let ignoring):
+            guard let snapshot = field, snapshot.id == undo.field,
+                  edit.canRevert(textBefore: snapshot.textBefore + typedSinceRead, selectedText: snapshot.selectedText)
+            else {
+                Self.log.info("Typo fix undo skipped: the text moved")
+                if let pid = field?.app.pid { TextInserter.post(.escape, to: pid) }
+                return
+            }
+            hideAll()
+            cancelGeneration()
+            apply(edit.reverted, in: snapshot)
+            // Not typing: the read of the restored words does not offer the same fixes again.
+            lastTyping = nil
+            ignoring.forEach { preferences.ignoreTypo($0) }
+        case .proofread(let correction):
+            guard proofreading == nil else { return }
+            proofreading = Task { [weak self, tracker] in
+                defer { self?.proofreading = nil }
+                guard let snapshot = await tracker.snapshot(), snapshot.id == undo.field else { return }
+                await self?.undoProofread(correction, in: snapshot)
+            }
+        }
+    }
+
+    private func clearPendingUndo() {
+        guard let undo = pendingUndo else { return }
         undo.expiry.cancel()
-        autoFixUndo = nil
-        guard registeredKeys.contains(.deleteBackward) else { return }
-        hotKeys.unregister(.deleteBackward)
-        registeredKeys.remove(.deleteBackward)
+        pendingUndo = nil
+        overlay.hideMarks()
+        hideNotice()
+        bindKeys(shownBindings)
     }
 
     private func prewarmProofreading(for snapshot: FieldSnapshot) {
@@ -1479,31 +1585,54 @@ final class CompletionCoordinator {
             hidePicker()
             return false
         }
-        let results = EmojiIndex.shared.search(query)
+        let results = EmojiIndex.shared.search(query, limit: Self.emojiChoices, recent: preferences.recentEmoji)
         guard !results.isEmpty else {
             hidePicker()
             return false
         }
-        emoji = (query, results.map(\.emoji))
-        let items = results.map { PickerItem(title: $0.emoji, detail: $0.name) }
-        overlay.showPicker(items, near: PopupAnchor.rect(for: snapshot)) { [weak self] index in
+        let choices = results.map { EmojiChoice(emoji: $0.emoji, name: $0.name.replacingOccurrences(of: " ", with: "_")) }
+        let selected = emoji.flatMap { current in
+            current.choices.indices.contains(current.selected) ? choices.firstIndex(of: current.choices[current.selected]) : nil
+        } ?? 0
+        emoji = (query, choices, selected)
+        guard showEmojiStrip(in: snapshot) else {
+            hidePicker()
+            return false
+        }
+        let pick: @MainActor @Sendable () -> Void = { [weak self] in self?.pickEmoji(self?.emoji?.selected ?? 0) }
+        bindKeys([
+            (preferences.acceptWordKey, pick),
+            (preferences.acceptFullKey, pick),
+            (.returnKey, pick),
+            (.leftArrow, { [weak self] in self?.moveEmojiSelection(visually: -1) }),
+            (.rightArrow, { [weak self] in self?.moveEmojiSelection(visually: 1) }),
+            (.escape, { [weak self] in self?.hidePicker() }),
+        ], for: snapshot)
+        return true
+    }
+
+    private static let emojiChoices = 8
+
+    private func showEmojiStrip(in snapshot: FieldSnapshot) -> Bool {
+        guard let emoji else { return false }
+        return overlay.showEmojiStrip(
+            emoji.choices, selected: emoji.selected, query: emoji.query, key: Self.hintName(acceptKey(for: snapshot)), for: snapshot
+        ) { [weak self] index in
             self?.pickEmoji(index)
         }
-        var bindings: [(HotKey, @MainActor @Sendable () -> Void)] = []
-        for index in results.indices {
-            guard let key = HotKey.digit(index + 1) else { continue }
-            bindings.append((key, { [weak self] in self?.pickEmoji(index) }))
-        }
-        bindings.append((preferences.acceptWordKey, { [weak self] in self?.pickEmoji(0) }))
-        bindings.append((preferences.acceptFullKey, { [weak self] in self?.pickEmoji(0) }))
-        bindings.append((.escape, { [weak self] in self?.hidePicker() }))
-        bindKeys(bindings, for: snapshot)
-        return true
+    }
+
+    /// Right moves right on screen, which in right-to-left text is back toward the first choice.
+    private func moveEmojiSelection(visually step: Int) {
+        guard let current = emoji, let snapshot = field else { return }
+        let step = snapshot.direction == .leftToRight ? step : -step
+        emoji?.selected = min(max(current.selected + step, 0), current.choices.count - 1)
+        _ = showEmojiStrip(in: snapshot)
     }
 
     private func pickEmoji(_ index: Int) {
         guard let emoji, emoji.choices.indices.contains(index), let snapshot = field else { return }
-        let choice = emoji.choices[index]
+        let choice = emoji.choices[index].emoji
         let length = emoji.query.count + 1
         hidePicker()
         let pid = snapshot.app.pid
@@ -1514,6 +1643,7 @@ final class CompletionCoordinator {
         }
         recorder.inserted(choice, into: snapshot.id, after: String(snapshot.textBefore.dropLast(length)))
         recordAcceptance(of: choice, kind: .emoji, bundleID: snapshot.app.bundleID)
+        preferences.usedEmoji(choice)
     }
 
     // MARK: Snippets
@@ -1679,40 +1809,42 @@ final class CompletionCoordinator {
     /// nothing to proofread.
     private func proofread(byTap: Bool = false) {
         guard preferences.proofreadEnabled, proofreading == nil else { return }
+        let pending = pendingUndo
         proofreading = Task { [weak self, tracker] in
             defer { self?.proofreading = nil }
             guard let snapshot = await tracker.snapshot() else {
                 if !byTap { NSSound.beep() }
                 return
             }
-            await self?.proofread(snapshot, byTap: byTap)
+            await self?.proofread(snapshot, byTap: byTap, pending: pending)
         }
     }
 
-    private func proofread(_ snapshot: FieldSnapshot, byTap: Bool) async {
-        let undo = lastProofread.flatMap { last in
-            last.field == snapshot.id
-                ? last.correction.undo(textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText)
-                : nil
+    private func isProofreadShortcut(_ key: HotKey) -> Bool {
+        guard let shortcut = KeyboardShortcuts.getShortcut(for: .proofread) else { return false }
+        return key == HotKey(keyCode: UInt16(shortcut.carbonKeyCode), modifierFlags: shortcut.modifiers)
+    }
+
+    /// The same trigger again, while the last proofread's marks show, takes it back. `pending` is the undo armed when
+    /// the trigger came, before the field read.
+    private func proofread(_ snapshot: FieldSnapshot, byTap: Bool, pending: PendingUndo?) async {
+        if let pending, pending.id == pendingUndo?.id, pending.field == snapshot.id, case .proofread(let correction) = pending.revert {
+            clearPendingUndo()
+            await undoProofread(correction, in: snapshot)
+            return
         }
-        lastProofread = nil
+        clearPendingUndo()
         if field?.id != snapshot.id { focusMoved(to: snapshot) }
         field = snapshot
         lastTyping = nil
         hideAll()
         cancelGeneration()
-        if let undo {
-            guard await keysReleased(in: snapshot) else { return }
-            guard await perform(undo.steps, on: undo.text, caret: undo.caret, collapsingSelection: false, in: snapshot) else { return }
-            showNotice("↩ Restored", in: snapshot)
-            return
-        }
         guard let scope = CorrectionScope.resolve(
             textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText,
             limit: snapshot.selectedText.isEmpty ? Self.proofreadAroundCaretLimit : Self.proofreadSelectionLimit, cutBefore: snapshot.textBeforeIsCut,
             cutAfter: snapshot.textAfterIsCut
         ) else {
-            showNotice("Too long to proofread. Select a shorter part.", in: snapshot)
+            showNotice(Badge("Select less text", icon: .alert), in: snapshot)
             return
         }
         guard scope.text.contains(where: \.isLetter) else {
@@ -1730,10 +1862,10 @@ final class CompletionCoordinator {
         case .none: nil
         }
         guard propose != nil || score != nil else {
-            showNotice("Proofreading needs the suggestion model.", detail: appState.foundationModelsUnavailableReason, in: snapshot)
+            showNotice(Badge("Download a model first", icon: .alert), in: snapshot)
             return
         }
-        showNotice("Proofreading…", busy: true, in: snapshot, for: nil)
+        showNotice(.busy, in: snapshot, for: nil)
         let outcome: Corrector.Outcome
         do {
             outcome = try await Corrector().corrections(
@@ -1746,7 +1878,7 @@ final class CompletionCoordinator {
             return
         } catch {
             Self.log.error("Proofreading failed: \(error.localizedDescription, privacy: .public)")
-            showNotice(error.localizedDescription, in: snapshot)
+            showNotice(Badge("Proofread failed", icon: .alert), in: snapshot)
             return
         }
         guard !Task.isCancelled, let latest = await tracker.snapshot(), latest.id == snapshot.id,
@@ -1761,13 +1893,8 @@ final class CompletionCoordinator {
         }
         Self.log.info("Proofread \(scope.text.count, privacy: .public) characters\(scope.isSelection ? " (selection)" : "", privacy: .public) with \(proposer.description, privacy: .public): \(outcome.edits.count, privacy: .public) edits; \(outcome.counts.description, privacy: .public)")
         guard !outcome.edits.isEmpty else {
-            if propose != nil, outcome.proposerError == nil {
-                showNotice("✓ No errors", in: latest)
-            } else if score != nil {
-                showNotice("✓ No spelling errors", detail: outcome.proposerError?.localizedDescription, in: latest)
-            } else {
-                showNotice(outcome.proposerError?.localizedDescription ?? "✓ No errors", in: latest)
-            }
+            let failed = score == nil && outcome.proposerError != nil
+            showNotice(failed ? Badge("Proofread failed", icon: .alert) : Badge("No errors", icon: .check), in: latest)
             return
         }
         guard await keysReleased(in: latest) else { return }
@@ -1778,10 +1905,24 @@ final class CompletionCoordinator {
         )
         guard applied else { return }
         record(correction, in: latest)
-        lastProofread = (latest.id, correction)
         recordAcceptance(of: outcome.edits.map(\.replacement).joined(separator: " "), kind: .typo, bundleID: latest.app.bundleID)
         let after = await tracker.snapshot() ?? latest
-        showNotice(Self.summary(of: outcome.edits), detail: proofreadUndoHint, in: after)
+        armUndo(.proofread(correction), in: after, badge: Badge("\(outcome.edits.count) fixed", icon: .check))
+        markChanged(correction.changedWords, filled: true, in: after)
+    }
+
+    private func undoProofread(_ correction: Correction, in snapshot: FieldSnapshot) async {
+        guard let undo = correction.undo(textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText)
+        else {
+            Self.log.info("Proofread undo skipped: the text moved")
+            return
+        }
+        hideAll()
+        cancelGeneration()
+        guard await keysReleased(in: snapshot),
+              await perform(undo.steps, on: undo.text, caret: undo.caret, collapsingSelection: false, in: snapshot)
+        else { return }
+        showNotice(Badge("Undone", icon: .undo), in: snapshot)
     }
 
     private func exampleProposer(_ proofreader: ExampleProofreader, sentenceStart: String) -> Corrector.Propose {
@@ -1811,11 +1952,6 @@ final class CompletionCoordinator {
             guard scored.characters > 0 else { throw UnscoredContinuation() }
             return scored.logprob
         }
-    }
-
-    private var proofreadUndoHint: String? {
-        if preferences.proofreadsOnTap { return "\(preferences.proofreadTapKey.displayName) undo" }
-        return KeyboardShortcuts.getShortcut(for: .proofread).map { "\($0) undo" }
     }
 
     /// Marks the corrected text before the caret, from the first corrected word, as inserted, so it is not saved
@@ -1944,18 +2080,17 @@ final class CompletionCoordinator {
         }
     }
 
-    private static let rightToLeftNotice = "Can't fix right-to-left text in place in this app"
+    private static let rightToLeftNotice = "Can't edit right-to-left here"
 
-    private func stopEditing(_ reason: String, notice: String = "Stopped: the text changed") {
+    private func stopEditing(_ reason: String, notice: String = "Stopped, text changed") {
         Self.log.info("Proofread stopped: \(reason, privacy: .public)")
-        lastProofread = nil
-        if let field { showNotice(notice, in: field) }
+        if let field { showNotice(Badge(notice, icon: .alert), in: field) }
     }
 
     private func keysReleased(in snapshot: FieldSnapshot) async -> Bool {
         guard await TextInserter.waitForModifierRelease() else {
             Self.log.info("Proofread skipped: modifier keys stayed down")
-            showNotice("Release the keys to proofread", in: snapshot)
+            showNotice(Badge("Release keys", icon: .alert), in: snapshot)
             return false
         }
         return true
@@ -1981,16 +2116,9 @@ final class CompletionCoordinator {
         text.contains(where: \.isNewline) || text.count > 200 ? .paste : rule(for: snapshot).insertionMode ?? .standard
     }
 
-    private static func summary(of edits: [TextEdit]) -> String {
-        edits.count == 1 ? "✓ 1 fix" : "✓ \(edits.count) fixes"
-    }
-
-    private func showNotice(
-        _ text: String, detail: String? = nil, busy: Bool = false, in snapshot: FieldSnapshot,
-        for duration: Duration? = CompletionCoordinator.noticeDuration
-    ) {
+    private func showNotice(_ badge: Badge, in snapshot: FieldSnapshot, for duration: Duration? = CompletionCoordinator.noticeDuration) {
         notice?.cancel()
-        guard overlay.showStatus(text, detail: detail, busy: busy, near: PopupAnchor.rect(for: snapshot)) else {
+        guard overlay.showBadge(badge, near: PopupAnchor.rect(for: snapshot), direction: snapshot.direction) else {
             notice = nil
             return
         }
@@ -2009,7 +2137,7 @@ final class CompletionCoordinator {
         guard let notice else { return }
         notice.cancel()
         self.notice = nil
-        overlay.hideStatus()
+        overlay.hideBadge()
     }
 
     // MARK: Rules

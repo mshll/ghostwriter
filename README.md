@@ -25,11 +25,11 @@ Press Tab. That's the interface. Tab takes the next word, and the key above Tab 
 - **Reads the context.** It can use the text near your cursor, such as the message you reply to, and text you copied recently. Switch from a product page to Notes, and it knows the page you just left.
 - **Longer drafts.** The next sentence or paragraph, on demand.
 - **Actions for selected text.** Rephrase, fix grammar, shorten, change the tone, translate or find synonyms, with Apple Intelligence on this Mac.
-- **Proofread with one tap.** Tap the right <kbd>⌘</kbd> key on its own, or press a shortcut: spelling, grammar and punctuation are fixed in place in the text around the cursor, or in the selection. Only words with mistakes change; the rest of your text and its formatting stay as they are. Tap again to undo.
+- **Proofread with one tap.** Tap the right <kbd>⌘</kbd> key on its own, or press a shortcut: spelling, grammar and punctuation are fixed in place in the text around the cursor, or in the selection. Only words with mistakes change, and they stay marked in green for a few seconds; the rest of your text and its formatting stay as they are. Tap again or press <kbd>Esc</kbd> while they are marked to undo.
 - **Snippets.** Short triggers for long text: type `;addr` to insert your address. Placeholders: `{date}`, `{time}`, `{clipboard}`, `{cursor}` and `{ai: instruction}`.
 - **Your rules for each app.** Run in every app or only in the apps you choose. Turn suggestions off, stop recording, change the insertion method or add instructions for one app.
-- **Typo fixes.** A misspelled word is struck through with the fix next to it: Tab applies it, Esc keeps your word. Names and words you write often are left alone. Optionally, obvious typos are fixed as you type, and Delete right after undoes the fix.
-- **Emoji.** Type `:smile` to pick an emoji.
+- **Typo fixes.** A misspelled word gets a red wavy underline, and a card below the line shows your sentence with the fixes in place: Tab applies them all, Esc keeps your words. Names and words you write often are left alone. Optionally, obvious typos are fixed as you type and marked in green; Esc right after undoes the fix.
+- **Emoji.** Type `:smile` and a row of emoji opens under it: the arrow keys choose, Tab or Return inserts. Emoji you used recently come first.
 - **Coming from Cotypist?** Import your recorded writing, instructions and per-app settings during setup or from Settings > Personalization. macOS asks you to allow access to Cotypist's data once.
 
 ## Privacy
@@ -81,11 +81,11 @@ Turn off macOS's own inline predictions so they do not compete: System Settings 
 | <kbd>Tab</kbd> | Accept the next word |
 | Key above Tab (<kbd>`</kbd> on a US keyboard) | Accept the whole suggestion |
 | <kbd>⌥</kbd> <kbd>Tab</kbd> | Type a real Tab while a suggestion shows |
-| <kbd>Esc</kbd> | Hide the suggestion and pause briefly (Settings > Suggestions can change this) |
+| <kbd>Esc</kbd> | Hide the suggestion and pause briefly, or undo the fix or proofread just made (Settings > Suggestions can change this) |
 | <kbd>⌥</kbd> <kbd>`</kbd> | Write a longer draft |
 | <kbd>⌃</kbd> <kbd>`</kbd> | Suggest now |
 | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>`</kbd> | Actions for selected text |
-| Right <kbd>⌘</kbd>, tapped on its own | Proofread the selection or the text around the cursor (tap again to undo) |
+| Right <kbd>⌘</kbd>, tapped on its own | Proofread the selection or the text around the cursor (tap again right after to undo) |
 | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>`</kbd> | Proofread, as a shortcut |
 | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>`</kbd> | Turn suggestions off or on |
 | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>`</kbd> | Pause in the current app for 15 minutes |

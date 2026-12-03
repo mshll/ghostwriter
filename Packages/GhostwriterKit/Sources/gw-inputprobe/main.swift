@@ -8,7 +8,7 @@ import Overlay
 let usage = """
     usage: gw-inputprobe <command> [options]
       overlay [--multiline] [--rtl] [--picker [--click N]] [--seconds N] [text]
-                                  ghost text at the focused caret (read via AX); --click posts a marked click on picker row N
+                                  ghost text at the focused caret (read via AX); --picker adds the emoji strip, --click posts a marked click on its cell N
       insert [--paste] [--chunk N] <text>
                                   insert into the focused field after 2 s
       delete <count>              press Delete <count> times after 2 s
@@ -286,24 +286,24 @@ func runOverlay(_ options: Options) async {
     print("show() update cost: \(milliseconds(start.duration(to: .now) / rounds)) per call (layout only, drawing happens on display)")
 
     if options.picker {
-        let items = [
-            PickerItem(title: "previous"), PickerItem(title: "earlier"), PickerItem(title: "last"),
-            PickerItem(title: "😀", detail: "grinning face"),
+        let choices = [
+            EmojiChoice(emoji: "😀", name: "grinning"), EmojiChoice(emoji: "🔥", name: "fire"),
+            EmojiChoice(emoji: "🎉", name: "tada"), EmojiChoice(emoji: "👍", name: "thumbsup"),
         ]
         let picked = Counter()
-        overlay.showPicker(items, near: snapshot.caretRect) { index in
+        overlay.showEmojiStrip(choices, selected: 0, query: "fi", key: "tab", for: snapshot) { index in
             picked.value = index + 1
-            print("picked row \(index + 1)")
+            print("picked cell \(index + 1)")
         }
-        if let row = options.click {
+        if let cell = options.click {
             await wait(0.5)
-            let pickerHeight = CGFloat(items.count) * 24 + 10
-            guard let picker = ownWindows().first(where: { abs($0.bounds.height - pickerHeight) < 1 }) else {
-                print("picker window not found")
+            let stripHeight: CGFloat = 58
+            guard let strip = ownWindows().first(where: { abs($0.bounds.height - stripHeight) < 1 }) else {
+                print("emoji strip window not found")
                 finish(1)
             }
             _ = requireFrontmost(options)
-            postMarkedClick(at: CGPoint(x: picker.bounds.midX, y: picker.bounds.minY + 5 + 24 * (CGFloat(row) - 0.5)))
+            postMarkedClick(at: CGPoint(x: strip.bounds.minX + 4 + 32 * CGFloat(cell - 1) + 15, y: strip.bounds.minY + 19))
             await wait(0.4)
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
             print("after click: picked \(picked.value), frontmost \(front), probe active \(NSApp.isActive)")
@@ -315,7 +315,7 @@ func runOverlay(_ options: Options) async {
     print("visible: \(overlay.isVisible); showing for \(options.seconds) s")
     await wait(options.seconds)
     overlay.hide()
-    overlay.hidePicker()
+    overlay.hideEmojiStrip()
     finish()
 }
 

@@ -13,6 +13,16 @@ extension WritingAction {
         }
     }
 
+    /// The toolbar's label; the result card's header uses `title`.
+    var shortTitle: String {
+        switch self {
+        case .fixGrammar: "Fix"
+        case .formal: "Formal"
+        case .casual: "Casual"
+        default: title
+        }
+    }
+
     var symbol: String {
         switch self {
         case .rephrase: "arrow.triangle.2.circlepath"

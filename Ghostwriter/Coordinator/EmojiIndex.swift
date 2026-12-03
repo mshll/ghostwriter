@@ -18,12 +18,14 @@ struct EmojiIndex {
         }
     }
 
-    func search(_ query: String, limit: Int = 9) -> [Entry] {
+    /// Emoji in `recent` come first, most recent first; the rest by shortest name.
+    func search(_ query: String, limit: Int = 9, recent: [String] = []) -> [Entry] {
         let terms = query.lowercased().split(whereSeparator: { $0 == "_" || $0 == " " || $0 == "-" })
         guard !terms.isEmpty else { return [] }
+        let rank = Dictionary(recent.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return entries
             .filter { entry in terms.allSatisfy { term in entry.words.contains { $0.hasPrefix(term) } } }
-            .sorted { $0.name.count < $1.name.count }
+            .sorted { (rank[$0.emoji] ?? .max, $0.name.count) < (rank[$1.emoji] ?? .max, $1.name.count) }
             .prefix(limit)
             .map { $0 }
     }

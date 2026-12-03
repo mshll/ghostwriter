@@ -110,6 +110,32 @@ actor CaptureWorker {
         return ReadOutcome(pid: app.identity.pid, result: result, diagnostics: diagnostics, retrySoon: retrySoon)
     }
 
+    /// Bounds of each span in the field last read, measured from its caret; nil where the field gives none.
+    func bounds(of spans: [TextSpan], in field: FieldID) -> [CGRect?] {
+        guard let element = context?.element, element.cfHash == field.elementHash else { return spans.map { _ in nil } }
+        do {
+            guard let selection = AXDecode.range(try element.value(kAXSelectedTextRangeAttribute)) else {
+                return spans.map { _ in nil }
+            }
+            let caret = selection.location + selection.length
+            return spans.map { span -> CGRect? in
+                let location = caret + span.offset
+                guard location >= 0, span.length > 0,
+                      let parameter = AXDecode.rangeValue(CFRange(location: location, length: span.length))
+                else { return nil }
+                do throws(AXFailure) {
+                    return AXDecode.rect(try element.parameterized(kAXBoundsForRangeParameterizedAttribute, parameter))
+                } catch {
+                    Self.log.debug("Reading the bounds of a word failed: \(error.code.rawValue)")
+                    return nil
+                }
+            }
+        } catch {
+            Self.log.debug("Reading text bounds failed: \(error.code.rawValue)")
+            return spans.map { _ in nil }
+        }
+    }
+
     private func readFocused(
         _ app: AppTarget, rule: AppRule, readsTerminalAgentPrompts: Bool, diagnostics: inout ReadDiagnostics
     ) throws(AXFailure) -> (ReadResult, Bool) {
