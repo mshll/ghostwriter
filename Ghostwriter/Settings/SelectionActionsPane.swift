@@ -23,6 +23,7 @@ struct SelectionActionsPane: View {
                 ForEach(WritingAction.allCases) { action in
                     Toggle(isOn: $preferences[isEnabled: action]) {
                         Label(action.title, systemImage: action.symbol)
+                            .dimmedWhenDisabled()
                     }
                     .settingsSearchTarget(SelectionActionsSetting.action(action))
                 }
