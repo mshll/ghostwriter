@@ -1,6 +1,6 @@
 # Security policy
 
-Ghostwriter has Accessibility access, can read the screen and posts key events. A bug can expose what users type, so security reports get priority.
+Ghostwriter has Accessibility access, can read the screen and posts key events. A bug can expose what users type, so security reports get priority. In a terminal it also reads the list of the terminal's child processes and the window size of their ttys, on the Mac only, to find where the text cells are; it reads no text from them.
 
 ## Supported versions
 
