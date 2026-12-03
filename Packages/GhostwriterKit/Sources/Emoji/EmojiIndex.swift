@@ -153,7 +153,7 @@ public final class EmojiIndex: Sendable {
         guard let colon = textBefore.lastIndex(of: ":") else { return nil }
         let query = textBefore[textBefore.index(after: colon)...]
         let precededByBoundary = colon == textBefore.startIndex || textBefore[textBefore.index(before: colon)].isWhitespace
-        guard precededByBoundary, query.count >= 2, let first = query.first, first.isLetter || first == "+",
+        guard precededByBoundary, query.count >= 2, let first = query.first, first.isLetter || first == "+" || query == "-1",
               query.allSatisfy(isQueryCharacter) else { return nil }
         return String(query)
     }
@@ -168,9 +168,12 @@ public final class EmojiIndex: Sendable {
     }
 
     static func terms(of query: String) -> [Substring] {
-        query.lowercased()
-            .folding(options: .diacriticInsensitive, locale: nil)
-            .split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == " " })
+        let folded = query.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        var terms = folded.split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == " " })
+        if folded.first == "-", folded.dropFirst().first?.isNumber == true {
+            terms[0] = folded[..<terms[0].endIndex]
+        }
+        return terms
     }
 
     private static func words(ofName name: Substring.UTF8View) -> [[UInt8]] {

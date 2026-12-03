@@ -17,7 +17,7 @@ import Testing
     }
 
     @Test(arguments: [
-        ("sob", "😭"), ("joy", "😂"), ("fire", "🔥"), ("thumbsup", "👍"), ("+1", "👍"), ("tada", "🎉"), ("japan", "🇯🇵"),
+        ("sob", "😭"), ("joy", "😂"), ("fire", "🔥"), ("thumbsup", "👍"), ("+1", "👍"), ("-1", "👎"), ("tada", "🎉"), ("japan", "🇯🇵"),
         ("red_heart", "❤️"), ("heart_eyes", "😍"), ("hart", "❤️"), ("smilee", "😄"),
     ])
     func commonNamesFindTheirEmojiFirst(query: String, emoji: String) {
@@ -35,6 +35,7 @@ import Testing
     @Test func matchReportsTheShortcodeThatMatched() {
         #expect(first("thumbsup")?.shortcode == "thumbsup")
         #expect(first("+1")?.shortcode == "+1")
+        #expect(first("-1")?.shortcode == "-1")
         #expect(first("tad")?.shortcode == "tada")
     }
 
@@ -80,13 +81,13 @@ import Testing
 @Suite struct EmojiQueryTests {
     @Test(arguments: [
         ("I feel :smi", "smi"), (":+1", "+1"), ("so :e-mail", "e-mail"), ("so :thumbs_up", "thumbs_up"),
-        ("a :red-heart", "red-heart"), ("line\n:tada", "tada"),
+        ("a :red-heart", "red-heart"), ("line\n:tada", "tada"), ("no :-1", "-1"),
     ])
     func opensAfterAColonAtAWordStart(text: String, query: String) {
         #expect(EmojiIndex.pendingQuery(in: text) == query)
     }
 
-    @Test(arguments: ["I feel :D", "ok :-D", "ok :-P", "at 10:30", "leaves at :30", "score :100", "http://x", ":a", "say :smi le", "no colon", "x :_a"])
+    @Test(arguments: ["I feel :D", "ok :-D", "ok :-P", "it is :-10", "x :-12", "at 10:30", "ratio 3:2", "leaves at :30", "score :100", "http://x", ":a", "say :smi le", "no colon", "x :_a"])
     func staysClosed(text: String) {
         #expect(EmojiIndex.pendingQuery(in: text) == nil)
     }
