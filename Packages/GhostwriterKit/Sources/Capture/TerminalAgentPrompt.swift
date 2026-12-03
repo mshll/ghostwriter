@@ -2,8 +2,8 @@ import Foundation
 
 /// The input box of a coding agent running in a terminal, found in the terminal's screen text. The prompt line
 /// must be closed off by a rule or box border directly above and below, or, in a box drawn only as shading, by
-/// blank rows with the agent's status line under the lower one: a shell prompt or an option menu uses the same
-/// glyphs on a line of its own.
+/// blank rows with only the agent's status and hint lines under the lower one: a shell prompt, an option menu or a
+/// quote in an editor uses the same glyphs on a line of its own.
 struct TerminalAgentPrompt: Equatable {
     var textBefore: String
     var textAfter: String
@@ -211,7 +211,7 @@ struct TerminalAgentPrompt: Equatable {
         while index < rows.count, index - promptIndex < maxDraftRows {
             let row = rows[index]
             if index > promptIndex, isBlank(row.string) {
-                guard index + 1 < rows.count, isStatusLine(rows[index + 1].string, prefix: prefix),
+                guard closesShadedBox(rows[(index + 1)...], prefix: prefix),
                       cursor >= segments[0].start, cursor <= row.location else { return nil }
                 return segments
             }
@@ -224,9 +224,18 @@ struct TerminalAgentPrompt: Equatable {
         return nil
     }
 
-    private static func isStatusLine(_ text: String, prefix: Prefix) -> Bool {
+    /// The agent draws its status line at the draft column and a hint row no further left as the last rows on the
+    /// screen; the screen text may end with the empty row after a final newline.
+    private static func closesShadedBox(_ rows: ArraySlice<Row>, prefix: Prefix) -> Bool {
+        var lines = rows.map(\.string)
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        guard lines.count == 2, let status = indent(of: lines[0]), let hint = indent(of: lines[1]) else { return false }
+        return status == prefix.contentColumn && hint >= prefix.contentColumn
+    }
+
+    private static func indent(of text: String) -> Int? {
         let indent = text.prefix { $0 == " " }.count
-        return indent == prefix.contentColumn && indent < text.count
+        return indent < text.count ? indent : nil
     }
 
     private static func isBlank(_ text: String) -> Bool {

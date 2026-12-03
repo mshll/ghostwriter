@@ -246,8 +246,9 @@ import Testing
         #expect(!snapshot.isSingleWord)
     }
 
-    private static func shadedScreen(_ draft: [String], blank: String = " ") -> String {
-        let hints = "  ? for shortcuts" + String(repeating: " ", count: 192)
+    private static func shadedScreen(
+        _ draft: [String], blank: String = " ", hints: String = "  ? for shortcuts" + String(repeating: " ", count: 192)
+    ) -> String {
         let lines = ["  >_ Agent (v1.0)", "     ~/project"] + Array(repeating: blank, count: 6) + draft
             + [blank, "  model-x low · ~/project", hints, ""]
         return lines.joined(separator: "\n")
@@ -295,6 +296,15 @@ import Testing
         #expect(prompt.textAfter == " tests first")
     }
 
+    @Test func shadedPromptOverARightAlignedHintRowReadsTheDraft() throws {
+        let screen = Self.shadedScreen(
+            ["› please summarize the open pull requests and"],
+            hints: String(repeating: " ", count: 184) + "⚠ 2 warnings · f2 to view"
+        )
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: Self.rowEnd(of: "requests and", in: screen) + 1))
+        #expect(prompt.textBefore == "please summarize the open pull requests and")
+    }
+
     @Test func shadedPromptWithoutATerminalCursorIsNotAPrompt() {
         let screen = Self.shadedScreen(["› Ask the agent to do anything"])
         #expect(TerminalAgentPrompt.find(in: screen, cursor: nil) == nil)
@@ -321,6 +331,23 @@ import Testing
         #expect(TerminalAgentPrompt.find(in: numbered, cursor: Self.rowEnd(of: "Update now", in: numbered)) == nil)
         let plain = Self.shadedScreen(["› Update now", "  Skip"])
         #expect(TerminalAgentPrompt.find(in: plain, cursor: (plain as NSString).length) == nil)
+    }
+
+    @Test func quoteInAnEditorIsNotAPrompt() {
+        let screen = [
+            "# Release notes", "", "> Remember to update the changelog before tagging.", "", "  Then push the tag to origin.",
+            "~", "~", "\"notes.md\" 5L 104B                                            3,13          All",
+        ].joined(separator: "\n")
+        #expect(TerminalAgentPrompt.find(in: screen, cursor: Self.offset(of: "update", in: screen)) == nil)
+    }
+
+    @Test func quoteOverAnIndentedPairWithRowsBelowIsNotAPrompt() {
+        let screen = [
+            "  GNU nano 8.0                    notes.md", "", "> Remember to update the changelog before tagging.", "",
+            "  Then push the tag to origin.", "  Then post the release in the channel.", "", "",
+            "^G Help      ^O Write Out  ^W Where Is", "^X Exit      ^R Read File  ^\\ Replace", "",
+        ].joined(separator: "\n")
+        #expect(TerminalAgentPrompt.find(in: screen, cursor: Self.offset(of: "update", in: screen)) == nil)
     }
 
     @Test func wideCharactersFillTheLineByColumns() {
