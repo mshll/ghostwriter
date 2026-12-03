@@ -65,6 +65,7 @@ struct SuggestionsPane: View {
                     .frame(width: 200)
                 }
                 SuggestionPreview(opacity: preferences.overlayOpacity)
+                SettingRow(SuggestionsSetting.keyHint, isOn: $preferences.showsAcceptKeyHint)
             } header: {
                 Text("Appearance")
             }
@@ -125,7 +126,7 @@ extension CompletionLength {
 
 enum SuggestionsSetting: SettingKey {
     case showSuggestions, length, insideText, drafts, punctuation, space, escape
-    case typoFixes, autoFix, sentenceCheck, holdBack, ignoredWords, emoji, opacity, tryIt
+    case typoFixes, autoFix, sentenceCheck, holdBack, ignoredWords, emoji, opacity, keyHint, tryIt
 
     var text: SettingText {
         switch self {
@@ -143,6 +144,7 @@ enum SuggestionsSetting: SettingKey {
         case .holdBack: SettingText("Hold back suggestions after a likely typo", keywords: ["spelling"])
         case .emoji: SettingText("Suggest emoji", subtitle: "Type a colon and a word, for example :smile, to pick an emoji.", keywords: ["colon", "smile"])
         case .opacity: SettingText("Suggestion opacity", keywords: ["transparency", "ghost", "grey", "gray", "appearance"])
+        case .keyHint: SettingText("Show the accept key after a suggestion", keywords: ["tab", "hint", "keycap", "hide"])
         case .tryIt: SettingText("Try it here")
         }
     }

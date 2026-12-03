@@ -127,6 +127,11 @@ final class Preferences {
         set { setValue(newValue, \.draftEnabled) }
     }
 
+    var showsAcceptKeyHint: Bool {
+        get { value(\.showsAcceptKeyHint, default: true) }
+        set { setValue(newValue, \.showsAcceptKeyHint) }
+    }
+
     var overlayOpacity: Double {
         get { value(\.overlayOpacity, default: 0.45) }
         set { setValue(newValue, \.overlayOpacity) }
