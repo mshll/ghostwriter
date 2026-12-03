@@ -1022,7 +1022,10 @@ final class CompletionCoordinator {
         let shown = if case .typos(let fixes) = next.kind {
             showTypos(fixes, in: snapshot)
         } else {
-            overlay.show(next.text, for: snapshot, multiline: wraps, hint: Self.hintName(acceptKey(for: snapshot)))
+            overlay.show(
+                next.text, for: snapshot, multiline: wraps,
+                hint: preferences.showsAcceptKeyHint ? Self.hintName(acceptKey(for: snapshot)) : nil
+            )
         }
         guard shown else {
             hideSuggestion()
