@@ -1,8 +1,9 @@
 import Foundation
 
 /// The input box of a coding agent running in a terminal, found in the terminal's screen text. The prompt line
-/// must be closed off by a rule or box border directly above and below: a shell prompt or an option menu uses
-/// the same glyphs on a line of its own.
+/// must be closed off by a rule or box border directly above and below, or, in a box drawn only as shading, by
+/// blank rows with the agent's status line under the lower one: a shell prompt or an option menu uses the same
+/// glyphs on a line of its own.
 struct TerminalAgentPrompt: Equatable {
     var textBefore: String
     var textAfter: String
@@ -57,6 +58,7 @@ struct TerminalAgentPrompt: Equatable {
         guard let promptIndex = rows.lastIndex(where: { prefix(of: $0.string) != nil }),
               let prefix = prefix(of: rows[promptIndex].string), promptIndex > 0,
               let segments = segments(rows, promptIndex: promptIndex, prefix: prefix)
+                ?? shadedSegments(rows, promptIndex: promptIndex, prefix: prefix, cursor: cursor)
         else { return nil }
         let promptRow = rows[promptIndex]
         let firstText = segments[0].trimmed as String
@@ -198,6 +200,37 @@ struct TerminalAgentPrompt: Equatable {
             index += 1
         }
         return nil
+    }
+
+    /// A shell prompt over a command's output has the same rows; only the terminal cursor in the draft, or on the
+    /// cell right after it, tells the box apart.
+    private static func shadedSegments(_ rows: [Row], promptIndex: Int, prefix: Prefix, cursor: Int?) -> [Segment]? {
+        guard !prefix.boxed, let cursor, isBlank(rows[promptIndex - 1].string) else { return nil }
+        var segments: [Segment] = []
+        var index = promptIndex
+        while index < rows.count, index - promptIndex < maxDraftRows {
+            let row = rows[index]
+            if index > promptIndex, isBlank(row.string) {
+                guard index + 1 < rows.count, isStatusLine(rows[index + 1].string, prefix: prefix),
+                      cursor >= segments[0].start, cursor <= row.location else { return nil }
+                return segments
+            }
+            guard index == promptIndex || isContinuation(row.string, prefix: prefix) else { return nil }
+            let start = min(prefix.contentColumn, row.text.length)
+            let raw = row.text.substring(from: start) as NSString
+            segments.append(Segment(start: row.location + start, raw: raw, isFull: false))
+            index += 1
+        }
+        return nil
+    }
+
+    private static func isStatusLine(_ text: String, prefix: Prefix) -> Bool {
+        let indent = text.prefix { $0 == " " }.count
+        return indent == prefix.contentColumn && indent < text.count
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.allSatisfy { $0 == " " }
     }
 
     private static func isContinuation(_ text: String, prefix: Prefix) -> Bool {

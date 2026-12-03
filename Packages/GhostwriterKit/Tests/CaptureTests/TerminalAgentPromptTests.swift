@@ -246,6 +246,83 @@ import Testing
         #expect(!snapshot.isSingleWord)
     }
 
+    private static func shadedScreen(_ draft: [String], blank: String = " ") -> String {
+        let hints = "  ? for shortcuts" + String(repeating: " ", count: 192)
+        let lines = ["  >_ Agent (v1.0)", "     ~/project"] + Array(repeating: blank, count: 6) + draft
+            + [blank, "  model-x low · ~/project", hints, ""]
+        return lines.joined(separator: "\n")
+    }
+
+    private static func rowEnd(of needle: String, in screen: String) -> Int {
+        offset(of: needle, in: screen) + (needle as NSString).length
+    }
+
+    @Test func shadedPromptWithTheCursorAtTheDraftStartIsEmpty() throws {
+        let screen = Self.shadedScreen(["› Ask the agent to do anything"])
+        let cursor = Self.offset(of: "Ask", in: screen)
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: cursor))
+        #expect(prompt.textBefore.isEmpty)
+        #expect(prompt.draftStart == cursor)
+        #expect(prompt.leadCell == cursor - 1)
+    }
+
+    @Test func shadedPromptWithTheCursorPastTheRowEndReadsTheWholeDraft() throws {
+        let screen = Self.shadedScreen(["› please summarize the open pull requests and"])
+        let end = Self.rowEnd(of: "requests and", in: screen)
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: end + 1))
+        #expect(prompt.textBefore == "please summarize the open pull requests and")
+        #expect(prompt.textAfter.isEmpty)
+        #expect(prompt.anchor == NSRange(location: end - 1, length: 1))
+        #expect(prompt.transcript == "  >_ Agent (v1.0)\n     ~/project")
+    }
+
+    @Test func shadedPromptJoinsItsWrappedRows() throws {
+        let first = "› please summarize the open pull requests and review the failing integration tests in the capture "
+            + "package, figure out why the terminal prompt detection misses prompts that have no rule line above them, write a"
+        let second = "  short summary of the cause, then propose a minimal fix with a unit test that covers it"
+        let screen = Self.shadedScreen([first, second])
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: Self.rowEnd(of: "covers it", in: screen)))
+        #expect(first.count == 209)
+        #expect(prompt.textBefore == String(first.dropFirst(2)) + " " + String(second.dropFirst(2)))
+        #expect(prompt.textBefore.contains("write a short summary"))
+        #expect(prompt.draftStart == Self.offset(of: "please", in: screen))
+    }
+
+    @Test func shadedPromptBetweenEmptyRowsSplitsAtTheCursor() throws {
+        let screen = Self.shadedScreen(["› write the tests first"], blank: "")
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: Self.offset(of: " tests", in: screen)))
+        #expect(prompt.textBefore == "write the")
+        #expect(prompt.textAfter == " tests first")
+    }
+
+    @Test func shadedPromptWithoutATerminalCursorIsNotAPrompt() {
+        let screen = Self.shadedScreen(["› Ask the agent to do anything"])
+        #expect(TerminalAgentPrompt.find(in: screen, cursor: nil) == nil)
+    }
+
+    @Test func shellCommandOverItsOutputIsNotAPrompt() {
+        let screen = ["", "❯ npm run dev", "", "  VITE ready in 300 ms", "", "  Local: http://localhost:5173/", ""]
+            .joined(separator: "\n")
+        #expect(TerminalAgentPrompt.find(in: screen, cursor: (screen as NSString).length) == nil)
+    }
+
+    @Test func shellPromptBetweenBlankRowsIsNotAPrompt() {
+        let screen = ["~/project", "", "❯ git status", "", "", ""].joined(separator: "\n")
+        #expect(TerminalAgentPrompt.find(in: screen, cursor: Self.rowEnd(of: "git status", in: screen)) == nil)
+    }
+
+    @Test func shellPromptOverAStatusBarIsNotAPrompt() {
+        let screen = ["", "❯ git status", "", "[0] 0:zsh*  12:00 04-Dec"].joined(separator: "\n")
+        #expect(TerminalAgentPrompt.find(in: screen, cursor: Self.rowEnd(of: "git status", in: screen)) == nil)
+    }
+
+    @Test func shadedMenuIsNotAPrompt() {
+        let numbered = Self.shadedScreen(["› 1. Update now", "  2. Skip", "  3. Skip until next version"])
+        #expect(TerminalAgentPrompt.find(in: numbered, cursor: Self.rowEnd(of: "Update now", in: numbered)) == nil)
+        let plain = Self.shadedScreen(["› Update now", "  Skip"])
+        #expect(TerminalAgentPrompt.find(in: plain, cursor: (plain as NSString).length) == nil)
+    }
+
     @Test func wideCharactersFillTheLineByColumns() {
         #expect(TerminalAgentPrompt.columns("日本語") == 6)
         #expect(TerminalAgentPrompt.columns("abc") == 3)
