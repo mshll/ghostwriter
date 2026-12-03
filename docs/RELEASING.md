@@ -12,6 +12,7 @@ A release is a notarized DMG on GitHub Releases, an appcast entry on `gh-pages` 
 ## Steps
 
 1. Write the release notes to `build/updates/Ghostwriter-<version>.md`.
+   When the release has features worth showing, update `Ghostwriter/WhatsNew/WhatsNew.swift`: bump `release`, give each feature a page with a demo in `WhatsNewDemos.swift`, and list the smaller changes in `changes`. The window shows once to everyone who updates. A release with only small changes leaves it alone.
 2. Run `scripts/release.sh <version>`. It writes `build/release/<version>/Ghostwriter.dmg` and updates `build/updates/appcast.xml`.
 3. Publish `build/updates/` on `gh-pages`:
 

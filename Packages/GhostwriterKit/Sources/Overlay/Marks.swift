@@ -49,32 +49,36 @@ final class MarksView: ChromeView {
 
     override func draw(_ dirtyRect: NSRect) {
         for (rect, style) in marks {
-            let baseline = rect.maxY - 1.5
-            switch style {
-            case .offered:
-                let path = NSBezierPath()
-                path.lineWidth = 1.2
-                var x = rect.minX
-                path.move(to: CGPoint(x: x, y: baseline))
-                var up = true
-                while x < rect.maxX {
-                    let next = min(x + Self.wavePeriod / 2, rect.maxX)
-                    let control = CGPoint(x: (x + next) / 2, y: baseline + (up ? -Self.waveAmplitude : Self.waveAmplitude) * 2)
-                    path.curve(to: CGPoint(x: next, y: baseline), controlPoint1: control, controlPoint2: control)
-                    up.toggle()
-                    x = next
-                }
-                Chrome.offered.setStroke()
-                path.stroke()
-            case .changed(let filled):
-                if filled {
-                    Chrome.changedFill.setFill()
-                    NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: 1), xRadius: 3, yRadius: 3).fill()
-                }
-                Chrome.changed.setFill()
-                NSBezierPath(roundedRect: CGRect(x: rect.minX, y: baseline - 1, width: rect.width, height: 2), xRadius: 1, yRadius: 1)
-                    .fill()
+            Self.draw(style, in: rect)
+        }
+    }
+
+    static func draw(_ style: MarkStyle, in rect: CGRect) {
+        let baseline = rect.maxY - 1.5
+        switch style {
+        case .offered:
+            let path = NSBezierPath()
+            path.lineWidth = 1.2
+            var x = rect.minX
+            path.move(to: CGPoint(x: x, y: baseline))
+            var up = true
+            while x < rect.maxX {
+                let next = min(x + wavePeriod / 2, rect.maxX)
+                let control = CGPoint(x: (x + next) / 2, y: baseline + (up ? -waveAmplitude : waveAmplitude) * 2)
+                path.curve(to: CGPoint(x: next, y: baseline), controlPoint1: control, controlPoint2: control)
+                up.toggle()
+                x = next
             }
+            Chrome.offered.setStroke()
+            path.stroke()
+        case .changed(let filled):
+            if filled {
+                Chrome.changedFill.setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: 1), xRadius: 3, yRadius: 3).fill()
+            }
+            Chrome.changed.setFill()
+            NSBezierPath(roundedRect: CGRect(x: rect.minX, y: baseline - 1, width: rect.width, height: 2), xRadius: 1, yRadius: 1)
+                .fill()
         }
     }
 }

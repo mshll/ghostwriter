@@ -78,19 +78,12 @@ final class WindowManager: NSObject, NSWindowDelegate {
     func showWhatsNew() {
         preferences.seenWhatsNew = WhatsNew.release
         let window = whatsNewWindow ?? makeWindow(
-            title: "What's New",
-            content: WhatsNewView(
-                openSettings: { [weak self] in
-                    self?.whatsNewWindow?.close()
-                    self?.showSettings(.selectionActions)
-                },
-                close: { [weak self] in self?.whatsNewWindow?.close() }
-            ),
+            title: "What's New in Ghostwriter",
+            content: WhatsNewView { [weak self] in self?.whatsNewWindow?.close() },
             style: [.titled, .closable, .fullSizeContentView],
             autosaveName: nil
         )
         window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         if let content = window.contentViewController?.view {
             window.setContentSize(content.fittingSize)
