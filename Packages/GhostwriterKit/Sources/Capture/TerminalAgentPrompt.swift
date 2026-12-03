@@ -50,9 +50,10 @@ struct TerminalAgentPrompt: Equatable {
     }
 
     /// `cursor` is the terminal's cursor as a UTF-16 offset of `screen`. Agents that draw their own caret leave
-    /// the terminal cursor outside the box; then the caret is taken to be at the end of the draft.
+    /// the terminal cursor outside the box; then the caret is taken to be at the end of the draft. Some terminals
+    /// give a cell nothing was written to as U+0000; it reads as a space, one UTF-16 unit like it.
     static func find(in screen: String, cursor: Int?) -> TerminalAgentPrompt? {
-        let rows = rows(of: screen as NSString)
+        let rows = rows(of: screen.replacingOccurrences(of: "\0", with: " ") as NSString)
         guard let promptIndex = rows.lastIndex(where: { prefix(of: $0.string) != nil }),
               let prefix = prefix(of: rows[promptIndex].string), promptIndex > 0,
               let segments = segments(rows, promptIndex: promptIndex, prefix: prefix)

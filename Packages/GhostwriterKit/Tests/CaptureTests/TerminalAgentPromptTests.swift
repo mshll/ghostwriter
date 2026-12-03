@@ -1,4 +1,5 @@
 import Foundation
+import GWCore
 import Testing
 @testable import Capture
 
@@ -181,6 +182,68 @@ import Testing
         let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: nil))
         #expect(prompt.textBefore.isEmpty)
         #expect(prompt.draftStart == nil)
+    }
+
+    private static func blankCellScreen(_ draft: String) -> String {
+        let rule = String(repeating: "─", count: 110)
+        return [
+            "",
+            " ▐▛███▛█\0\0\0Agent\0v2.1",
+            " ▝▝   ▝▝ \0\0~/project",
+            "",
+            "",
+            String(repeating: "\0", count: 110),
+            rule,
+            "❯\u{00A0}" + draft,
+            rule,
+            "\0\0project | model [medium]",
+            "\0\0⏵⏵ auto mode on (shift+tab to cycle)",
+        ].joined(separator: "\n")
+    }
+
+    @Test func blankCellsReadAsSpacesWithTheCursorPastTheRowEnd() throws {
+        let screen = Self.blankCellScreen("please\0run\0the\0tests")
+        let rowEnd = Self.offset(of: "tests", in: screen) + 5
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: rowEnd + 1))
+        #expect(prompt.textBefore == "please run the tests")
+        #expect(prompt.textAfter.isEmpty)
+        #expect(prompt.anchor == NSRange(location: rowEnd - 1, length: 1))
+        #expect(prompt.draftStart == Self.offset(of: "please", in: screen))
+        #expect(prompt.transcript == " ▐▛███▛█   Agent v2.1\n ▝▝   ▝▝   ~/project")
+    }
+
+    @Test func blankCellsReadAsSpacesWithTheCursorAtTheRowEnd() throws {
+        let screen = Self.blankCellScreen("please\0run\0the\0tests\0a")
+        let cursor = Self.offset(of: "tests", in: screen) + 7
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: cursor))
+        #expect(prompt.textBefore == "please run the tests a")
+    }
+
+    @Test func blankCellsAfterTheCursorReadAsSpaces() throws {
+        let screen = Self.blankCellScreen("please\0run\0the\0tests")
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: Self.offset(of: "run", in: screen)))
+        #expect(prompt.textBefore == "please ")
+        #expect(prompt.textAfter == "run the tests")
+    }
+
+    @Test func placeholderBelowARowOfBlankCellsIsEmpty() throws {
+        let screen = Self.blankCellScreen("Try \"fix lint errors\"")
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: Self.offset(of: "Try", in: screen)))
+        #expect(prompt.textBefore.isEmpty)
+    }
+
+    @Test func draftWithBlankCellsIsMoreThanOneWord() throws {
+        let screen = Self.blankCellScreen("please\0run\0the\0tests")
+        let prompt = try #require(TerminalAgentPrompt.find(in: screen, cursor: nil))
+        let snapshot = FieldSnapshot(
+            id: FieldID(pid: 1, elementHash: 1),
+            app: AppIdentity(bundleID: "test", name: "Test", pid: 1),
+            textBefore: prompt.textBefore,
+            textAfter: prompt.textAfter,
+            caretRect: .zero,
+            fieldFrame: .zero
+        )
+        #expect(!snapshot.isSingleWord)
     }
 
     @Test func wideCharactersFillTheLineByColumns() {
