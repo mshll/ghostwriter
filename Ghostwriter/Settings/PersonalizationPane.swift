@@ -84,12 +84,12 @@ private struct StrengthSlider: View {
                     Text(Self.labels.first ?? "")
                     Spacer()
                     Text(Self.labels[Int(strength).clamped(to: 0...(Self.labels.count - 1))])
-                        .foregroundStyle(.primary)
+                        .dimmedWhenDisabled()
                     Spacer()
                     Text(Self.labels.last ?? "")
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .dimmedWhenDisabled(.secondary)
             }
             .frame(width: 220)
         }
