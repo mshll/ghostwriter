@@ -8,6 +8,7 @@ struct ReadOutcome: Sendable {
     var result: ReadResult
     var diagnostics: ReadDiagnostics
     var retrySoon: Bool
+    var rereadAfter: Duration?
 }
 
 struct ObserverRegistration: @unchecked Sendable {
@@ -80,6 +81,7 @@ actor CaptureWorker {
             bundleID: app.identity.bundleID, duration: .zero, textPath: .none, caretSource: .none, reason: nil
         )
         var retrySoon = false
+        var rereadAfter: Duration?
         let result: ReadResult
         if SecureInput.isEnabled {
             result = .ineligible(.secureInputActive)
@@ -89,7 +91,8 @@ actor CaptureWorker {
             let preparing = retryPreparation(app, rule: rule)
             do {
                 (result, retrySoon) = try readFocused(
-                    app, rule: rule, readsTerminalAgentPrompts: readsTerminalAgentPrompts, diagnostics: &diagnostics
+                    app, rule: rule, readsTerminalAgentPrompts: readsTerminalAgentPrompts, diagnostics: &diagnostics,
+                    rereadAfter: &rereadAfter
                 )
                 retrySoon = retrySoon || preparing
             } catch {
@@ -107,7 +110,9 @@ actor CaptureWorker {
         diagnostics.reason = result.reason
         diagnostics.axCalls = AXElement.callCount - callsBefore
         Self.signposter.endInterval("FieldRead", signpost, "\(diagnostics.axCalls) calls")
-        return ReadOutcome(pid: app.identity.pid, result: result, diagnostics: diagnostics, retrySoon: retrySoon)
+        return ReadOutcome(
+            pid: app.identity.pid, result: result, diagnostics: diagnostics, retrySoon: retrySoon, rereadAfter: rereadAfter
+        )
     }
 
     /// Bounds of each span in the field last read, measured from its caret; nil where the field gives none.
@@ -137,7 +142,8 @@ actor CaptureWorker {
     }
 
     private func readFocused(
-        _ app: AppTarget, rule: AppRule, readsTerminalAgentPrompts: Bool, diagnostics: inout ReadDiagnostics
+        _ app: AppTarget, rule: AppRule, readsTerminalAgentPrompts: Bool, diagnostics: inout ReadDiagnostics,
+        rereadAfter: inout Duration?
     ) throws(AXFailure) -> (ReadResult, Bool) {
         let appElement = AXElement.application(app.identity.pid)
         guard let focused = try appElement.element(kAXFocusedUIElementAttribute) else {
@@ -158,7 +164,7 @@ actor CaptureWorker {
             if fieldContext.verdict == nil { observeField(focused) } else { unobserveField() }
         }
         if let verdict = fieldContext.verdict { return (.ineligible(verdict), false) }
-        return (try reader.read(fieldContext, diagnostics: &diagnostics), false)
+        return (try reader.read(fieldContext, diagnostics: &diagnostics, rereadAfter: &rereadAfter), false)
     }
 
     private static func isExcluded(_ app: AppTarget, rule: AppRule) -> Bool {

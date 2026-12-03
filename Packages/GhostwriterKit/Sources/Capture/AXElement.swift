@@ -72,6 +72,14 @@ struct AXElement: @unchecked Sendable, Hashable {
         return try Self.check(error) ? value : nil
     }
 
+    func parameterizedAttributeNames() throws(AXFailure) -> Set<String> {
+        Self.countCall()
+        var names: CFArray?
+        let error = AXUIElementCopyParameterizedAttributeNames(ref, &names)
+        guard try Self.check(error), let names = names as? [String] else { return [] }
+        return Set(names)
+    }
+
     func isSettable(_ attribute: String) throws(AXFailure) -> Bool {
         Self.countCall()
         var settable: DarwinBoolean = false
