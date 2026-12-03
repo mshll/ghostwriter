@@ -44,6 +44,7 @@ struct SuggestionSwitch {
     }
 
     func toggle(in bundleID: String) {
+        guard !appState.unreadableTerminals.contains(bundleID) else { return }
         isOn(in: bundleID) ? turnOff(in: bundleID, for: .fifteenMinutes) : turnOn(in: bundleID)
     }
 }
