@@ -199,11 +199,9 @@ struct FieldReader {
 
     // MARK: Read
 
-    func read(
-        _ context: FieldContext, diagnostics: inout ReadDiagnostics, rereadAfter: inout Duration?
-    ) throws(AXFailure) -> ReadResult {
+    func read(_ context: FieldContext, diagnostics: inout ReadDiagnostics) throws(AXFailure) -> ReadResult {
         if let source = context.terminalSource {
-            return try readTerminal(context, source: source, diagnostics: &diagnostics, rereadAfter: &rereadAfter)
+            return try readTerminal(context, source: source, diagnostics: &diagnostics)
         }
         let element = context.element
         let attributes = try element.values([
@@ -266,8 +264,7 @@ struct FieldReader {
     }
 
     private func readTerminal(
-        _ context: FieldContext, source: any TerminalScreenSource, diagnostics: inout ReadDiagnostics,
-        rereadAfter: inout Duration?
+        _ context: FieldContext, source: any TerminalScreenSource, diagnostics: inout ReadDiagnostics
     ) throws(AXFailure) -> ReadResult {
         let element = context.element
         let prompt: TerminalPrompt
@@ -277,7 +274,6 @@ struct FieldReader {
         }
         diagnostics.textPath = prompt.textPath
         diagnostics.caretSource = prompt.caretSource
-        rereadAfter = prompt.rereadAfter
         return .field(FieldSnapshot(
             id: FieldID(pid: app.identity.pid, elementHash: element.cfHash),
             app: app.identity,

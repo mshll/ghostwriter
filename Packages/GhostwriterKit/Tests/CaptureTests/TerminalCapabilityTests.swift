@@ -14,11 +14,11 @@ import Testing
         #expect(capability == .bounds)
     }
 
-    @Test func textAreaWithoutBoundsReadsTheGrid() {
+    @Test func textAreaWithoutBoundsIsUnsupported() {
         let capability = TerminalCapability.of(
             role: kAXTextAreaRole, parameterizedAttributes: [Self.stringForRange, "AXLineForIndex"]
         )
-        #expect(capability == .grid)
+        #expect(capability == .none)
     }
 
     @Test func anotherRoleIsUnsupported() {
