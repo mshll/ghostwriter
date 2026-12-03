@@ -192,7 +192,7 @@ struct SettingsPaneIcon: View {
                 }
                 .overlay {
                     Image(systemName: symbol)
-                        .font(.system(size: size * 0.44, weight: .medium))
+                        .font(.system(size: symbolPointSize(symbol), weight: .medium))
                         .foregroundStyle(.white)
                 }
                 .frame(width: size, height: size)
@@ -200,6 +200,15 @@ struct SettingsPaneIcon: View {
         } else {
             AppIconTile(image: NSApp.applicationIconImage, size: size)
         }
+    }
+
+    private func symbolPointSize(_ symbol: String) -> CGFloat {
+        let pointSize = size * 0.44
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+        guard let width = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)?.size.width, width > 0
+        else { return pointSize }
+        return pointSize * min(1, size * 0.7 / width)
     }
 }
 
