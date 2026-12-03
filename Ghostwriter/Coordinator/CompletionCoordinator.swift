@@ -1619,7 +1619,8 @@ final class CompletionCoordinator {
         }
         let choices = results.map { EmojiChoice(emoji: $0.emoji, name: $0.shortcode) }
         let selected = emoji.flatMap { current in
-            current.choices.indices.contains(current.selected) ? choices.firstIndex { $0.emoji == current.choices[current.selected].emoji } : nil
+            let userChose = current.selected > 0 && current.choices.indices.contains(current.selected)
+            return userChose ? choices.firstIndex { $0.emoji == current.choices[current.selected].emoji } : nil
         } ?? 0
         emoji = (query, choices, selected)
         guard showEmojiStrip(in: snapshot) else {
