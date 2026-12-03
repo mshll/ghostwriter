@@ -59,6 +59,8 @@ targets:
     dependencies:
       - package: GhostwriterKit
         products: [GWCore, Inference, Prompting, Memory, Capture, Input, Overlay, ScreenContext, Actions, Proofing, CotypistImport]
+      - package: GhostwriterKit
+        product: Emoji
       - package: KeyboardShortcuts
       - package: Sparkle
     scheme: {}

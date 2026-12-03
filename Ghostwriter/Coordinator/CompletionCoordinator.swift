@@ -1,6 +1,7 @@
 import Actions
 import AppKit
 import Capture
+import Emoji
 import GWCore
 import Inference
 import Input
@@ -108,6 +109,7 @@ final class CompletionCoordinator {
     }
 
     func start() {
+        Task.detached(priority: .utility) { _ = EmojiIndex.shared }
         recorder.isAllowed = { [weak self] snapshot in self?.mayRecord(snapshot) ?? false }
         tracker.ruleProvider = { [weak self] key in self?.rule(forKey: key) }
         tracker.onEvent = { [weak self] event in self?.handle(event) }
@@ -1615,9 +1617,10 @@ final class CompletionCoordinator {
             hidePicker()
             return false
         }
-        let choices = results.map { EmojiChoice(emoji: $0.emoji, name: $0.name.replacingOccurrences(of: " ", with: "_")) }
+        let choices = results.map { EmojiChoice(emoji: $0.emoji, name: $0.shortcode) }
         let selected = emoji.flatMap { current in
-            current.choices.indices.contains(current.selected) ? choices.firstIndex(of: current.choices[current.selected]) : nil
+            let userChose = current.selected > 0 && current.choices.indices.contains(current.selected)
+            return userChose ? choices.firstIndex { $0.emoji == current.choices[current.selected].emoji } : nil
         } ?? 0
         emoji = (query, choices, selected)
         guard showEmojiStrip(in: snapshot) else {
@@ -1641,7 +1644,7 @@ final class CompletionCoordinator {
     private func showEmojiStrip(in snapshot: FieldSnapshot) -> Bool {
         guard let emoji else { return false }
         return overlay.showEmojiStrip(
-            emoji.choices, selected: emoji.selected, query: emoji.query, key: Self.hintName(acceptKey(for: snapshot)), for: snapshot
+            emoji.choices, selected: emoji.selected, query: emoji.query.replacingOccurrences(of: "-", with: "_"), key: Self.hintName(acceptKey(for: snapshot)), for: snapshot
         ) { [weak self] index in
             self?.pickEmoji(index)
         }

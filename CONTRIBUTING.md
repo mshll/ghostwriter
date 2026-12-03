@@ -63,6 +63,7 @@ swift test --package-path Packages/GhostwriterKit
 | `…/ScreenContext` | Window text near the caret, text recognition from screenshots, clipboard |
 | `…/Actions` | Actions on selected text, the proofread edit and undo, snippet expansion |
 | `…/Proofing` | Typo detection with the system spell checker, the model judge that confirms fixes, sentence checks |
+| `…/Emoji` | Emoji search by shortcode, name and keyword, from the bundled emoji data |
 | `…/gw-eval` | Command-line quality and latency evaluation ([docs/EVALUATION.md](docs/EVALUATION.md)) |
 | `…/gw-axprobe`, `gw-inputprobe`, `gw-ctxprobe` | Developer probes for Capture, Input and Overlay, and ScreenContext |
 | `eval/` | The held-out evaluation set and the scripts that build and compare the others |
