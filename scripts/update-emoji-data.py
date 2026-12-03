@@ -68,6 +68,8 @@ def load_package():
 
 
 def normalise(text):
+    if re.fullmatch(r"-\d+", text):
+        return text
     text = re.sub(r"[\s\-‐-―−]+", "_", text.lower())
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     text = re.sub(r"_+", "_", re.sub(r"[^a-z0-9+_]", "", text))
