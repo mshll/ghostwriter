@@ -198,7 +198,7 @@
 ☝️	0.6	index pointing up	point_up index_pointing_up	finger|hand|index|point|pointing|this|up|point_up_2
 🫵	14	index pointing at the viewer	index_pointing_at_the_viewer point_forward	at|finger|hand|index|pointing|poke|viewer|you
 👍	0.6	thumbs up	+1 thumbsup yes thumbs_up	+1|good|hand|like|thumb|up|yes
-👎	0.6	thumbs down	thumbsdown no thumbs_down	bad|dislike|down|good|hand|no|nope|thumb|thumbs
+👎	0.6	thumbs down	-1 thumbsdown no thumbs_down	-1|bad|dislike|down|good|hand|no|nope|thumb|thumbs
 🫹	18	leftwards thumb sign	leftwards_thumb leftwards_thumb_sign	grip|left|neutral|point|that|this
 🫺	18	rightwards thumb sign	rightwards_thumb rightwards_thumb_sign	grip|neutral|point|right|that|this
 ✊	0.6	raised fist	fist fist_raised raised_fist	clenched|fist|hand|punch|raised|solidarity

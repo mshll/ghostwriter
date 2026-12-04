@@ -10,21 +10,16 @@ public struct EmojiMatch: Sendable, Hashable {
 public final class EmojiIndex: Sendable {
     private static let log = Logger.gw("Emoji")
 
-    public static let shared: EmojiIndex = {
-        let maxVersion = supportedVersion(on: ProcessInfo.processInfo.operatingSystemVersion)
-        do {
-            return EmojiIndex(tsv: try bundledTSV(), maxVersion: maxVersion)
-        } catch {
-            log.error("Emoji data could not be read: \(error.localizedDescription, privacy: .public)")
-            return EmojiIndex(tsv: "", maxVersion: maxVersion)
-        }
-    }()
+    public static let shared = EmojiIndex(
+        tsv: bundledTSV(),
+        maxVersion: supportedVersion(on: ProcessInfo.processInfo.operatingSystemVersion)
+    )
 
     private let entries: [Entry]
     private let shortcodes: TokenTable
     private let phrases: TokenTable
     private let words: TokenTable
-    private let fuzzy: [(text: [UInt8], postings: [Posting])]
+    private let fuzzy: [(text: [Unicode.Scalar], postings: [Posting])]
     private let longestToken: Int
 
     public init(tsv: String, maxVersion: Double) {
@@ -66,15 +61,22 @@ public final class EmojiIndex: Sendable {
         self.shortcodes = TokenTable(shortcodes)
         self.phrases = TokenTable(phrases)
         self.words = TokenTable(words)
-        self.fuzzy = fuzzy.map { ($0.key, $0.value) }
-        longestToken = fuzzy.keys.map(\.count).max() ?? 0
+        self.fuzzy = fuzzy.map { (Array(String(decoding: $0.key, as: UTF8.self).unicodeScalars), $0.value) }
+        longestToken = self.fuzzy.map(\.text.count).max() ?? 0
     }
 
-    static func bundledTSV() throws -> String {
-        guard let url = Bundle.module.url(forResource: "emoji", withExtension: "tsv") else {
-            throw CocoaError(.fileNoSuchFile)
+    static func bundledTSV(searching directories: [URL?] = [Bundle.main.resourceURL, Bundle(for: EmojiIndex.self).resourceURL]) -> String {
+        let bundles = directories.lazy.compactMap { $0.flatMap { Bundle(url: $0.appending(path: "GhostwriterKit_Emoji.bundle")) } }
+        guard let url = bundles.compactMap({ $0.url(forResource: "emoji", withExtension: "tsv") }).first else {
+            log.error("Emoji data not found")
+            return ""
         }
-        return try String(contentsOf: url, encoding: .utf8)
+        do {
+            return try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            log.error("Emoji data could not be read: \(error.localizedDescription, privacy: .public)")
+            return ""
+        }
     }
 
     public func search(_ query: String, limit: Int, recent: [String] = []) -> [EmojiMatch] {
@@ -87,13 +89,13 @@ public final class EmojiIndex: Sendable {
         shortcodes.forEach(prefixedBy: bytes) { token, postings in
             let exact = token.count == bytes.count
             for posting in postings {
-                best[Int(posting.entry)].improve(Rank(tier: exact ? 0 : 1, closeness: exact ? 0 : token.count, slot: posting.slot))
+                best[Int(posting.entry)].improve(Rank(tier: exact ? 0 : 1, closeness: exact ? 0 : Self.length(token), slot: posting.slot))
             }
         }
         phrases.forEach(prefixedBy: bytes) { token, postings in
             let exact = token.count == bytes.count
             for posting in postings {
-                best[Int(posting.entry)].improve(Rank(tier: exact ? 2 : 3, closeness: exact ? 0 : token.count))
+                best[Int(posting.entry)].improve(Rank(tier: exact ? 2 : 3, closeness: exact ? 0 : Self.length(token)))
             }
         }
         var covered = [Int](repeating: 0, count: entries.count)
@@ -109,7 +111,7 @@ public final class EmojiIndex: Sendable {
         }
 
         if best.lazy.filter({ $0 != nil }).count < limit, normalized.count >= 3 {
-            addTolerantMatches(to: &best, query: bytes)
+            addTolerantMatches(to: &best, query: Array(normalized.unicodeScalars))
         }
 
         let recentRank = Dictionary(recent.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
@@ -127,7 +129,7 @@ public final class EmojiIndex: Sendable {
             }
     }
 
-    private func addTolerantMatches(to best: inout [Rank?], query: [UInt8]) {
+    private func addTolerantMatches(to best: inout [Rank?], query: [Unicode.Scalar]) {
         let maxDistance = query.count >= 6 ? 2 : 1
         var rows = DistanceRows(length: longestToken + 1)
         for (text, postings) in fuzzy {
@@ -153,7 +155,7 @@ public final class EmojiIndex: Sendable {
         guard let colon = textBefore.lastIndex(of: ":") else { return nil }
         let query = textBefore[textBefore.index(after: colon)...]
         let precededByBoundary = colon == textBefore.startIndex || textBefore[textBefore.index(before: colon)].isWhitespace
-        guard precededByBoundary, query.count >= 2, let first = query.first, first.isLetter || first == "+",
+        guard precededByBoundary, query.count >= 2, let first = query.first, first.isLetter || first == "+" || query == "-1",
               query.allSatisfy(isQueryCharacter) else { return nil }
         return String(query)
     }
@@ -168,9 +170,12 @@ public final class EmojiIndex: Sendable {
     }
 
     static func terms(of query: String) -> [Substring] {
-        query.lowercased()
-            .folding(options: .diacriticInsensitive, locale: nil)
-            .split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == " " })
+        let folded = query.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        var terms = folded.split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == " " })
+        if folded.first == "-", folded.dropFirst().first?.isNumber == true {
+            terms[0] = folded[..<terms[0].endIndex]
+        }
+        return terms
     }
 
     private static func words(ofName name: Substring.UTF8View) -> [[UInt8]] {
@@ -183,7 +188,11 @@ public final class EmojiIndex: Sendable {
         return name.split(whereSeparator: { !Byte.isAlphanumeric($0) }).map { $0.map(Byte.lowercased) }
     }
 
-    private static func contains(_ text: [UInt8], _ query: [UInt8]) -> Bool {
+    private static func length(_ utf8: [UInt8]) -> Int {
+        utf8.reduce(0) { $1 & 0xC0 == 0x80 ? $0 : $0 + 1 }
+    }
+
+    private static func contains(_ text: [Unicode.Scalar], _ query: [Unicode.Scalar]) -> Bool {
         guard text.count >= query.count else { return false }
         return (0...(text.count - query.count)).contains { start in
             query.indices.allSatisfy { text[start + $0] == query[$0] }
@@ -267,7 +276,7 @@ private struct DistanceRows {
         current = beforePrevious
     }
 
-    mutating func distance(_ a: [UInt8], _ b: [UInt8], limit: Int) -> Int? {
+    mutating func distance(_ a: [Unicode.Scalar], _ b: [Unicode.Scalar], limit: Int) -> Int? {
         guard !a.isEmpty, !b.isEmpty, abs(a.count - b.count) <= limit else { return nil }
         for j in 0...b.count { previous[j] = j }
         for i in 1...a.count {

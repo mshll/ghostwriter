@@ -12,12 +12,12 @@ import Testing
     ]
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GW_EMOJI_BENCH"] != nil))
-    func searchLatency() throws {
+    func searchLatency() {
         let clock = ContinuousClock()
-        let tsv = try EmojiIndex.bundledTSV()
+        let tsv = EmojiIndex.bundledTSV()
         var index = EmojiIndex(tsv: "", maxVersion: 16)
         let load = clock.measure { index = EmojiIndex(tsv: tsv, maxVersion: 16) }
-        let readAndLoad = try clock.measure { _ = EmojiIndex(tsv: try EmojiIndex.bundledTSV(), maxVersion: 16) }
+        let readAndLoad = clock.measure { _ = EmojiIndex(tsv: EmojiIndex.bundledTSV(), maxVersion: 16) }
         print("BENCH cold load from TSV string: \(Self.microseconds(load)) µs, read + load: \(Self.microseconds(readAndLoad)) µs")
 
         let lines = tsv.split(separator: "\n")
