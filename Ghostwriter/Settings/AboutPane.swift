@@ -20,6 +20,7 @@ struct AboutPane: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                            .fixedSize()
                         copyButton("Version") { "Ghostwriter \(AppVersion.label)" }
                     }
                 }
