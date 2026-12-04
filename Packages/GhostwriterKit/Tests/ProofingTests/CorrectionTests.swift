@@ -416,6 +416,20 @@ private actor Seen {
         #expect(outcome.counts.contractions == 0)
     }
 
+    @Test func aWritingModelEditThatFixesMoreThanTheApostropheWins() async throws {
+        let capitalised = try await corrector.corrections(
+            in: "dont worry about it.", language: "en", propose: { _ in "Don't worry about it." },
+            score: { _, continuation in continuation.hasPrefix("Don't") ? -1 : -9 }
+        )
+        #expect(capitalised.edits.map(\.replacement) == ["Don't"])
+        let agreement = try await corrector.corrections(
+            in: "he dont care", language: "en", propose: { _ in "he doesn't care" },
+            score: { _, continuation in continuation.hasPrefix("doesn't") ? -1 : -9 }
+        )
+        #expect(agreement.edits.map(\.replacement) == ["doesn't"])
+        #expect(agreement.counts.contractions == 0)
+    }
+
     @Test func anIgnoredContractionIsLeftAlone() async throws {
         let outcome = try await corrector.corrections(
             in: "it doesnt open", language: "en", propose: nil, score: { _, _ in -1 }, ignoredWords: ["doesnt"]

@@ -51,7 +51,7 @@ public struct Corrector {
     /// the writing model proposes the same one. `sentenceStart`, the words of the sentence before a `text` that
     /// starts mid-sentence, is read before `text` when scoring; `propose` gets it on its own. A contraction missing
     /// its apostrophe is fixed with or without `score`, also in a word the person writes often, and wins over a
-    /// writing model edit that only rewords it and the punctuation around it.
+    /// writing model edit that only writes the same fix or its expansion.
     public func corrections(
         in text: String, language: String?, propose: Propose?, score: EditVerifier.Score?,
         ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }, proposesFirst: Bool = false,
@@ -112,11 +112,16 @@ public struct Corrector {
         return merged
     }
 
+    /// Whether `edit` writes only what the contraction fix `word` would, or its expansion, around unchanged punctuation.
     static func onlyRewords(_ edit: TextEdit, _ word: TextEdit) -> Bool {
         guard edit.range.lowerBound <= word.range.lowerBound, edit.range.upperBound >= word.range.upperBound else { return false }
         let original = Array(edit.original)
         let start = word.range.lowerBound - edit.range.lowerBound
-        return (original[..<start] + original[(start + word.range.count)...]).allSatisfy { !$0.isLetter && !$0.isNumber }
+        let prefix = String(original[..<start])
+        let suffix = String(original[(start + word.range.count)...])
+        guard (prefix + suffix).allSatisfy({ !$0.isLetter && !$0.isNumber }), edit.replacement.hasPrefix(prefix),
+              edit.replacement.hasSuffix(suffix), edit.replacement.count >= prefix.count + suffix.count else { return false }
+        return Contractions.isSameFix(String(edit.replacement.dropFirst(prefix.count).dropLast(suffix.count)), for: word)
     }
 
     /// `score` with `sentenceStart` read before the text.

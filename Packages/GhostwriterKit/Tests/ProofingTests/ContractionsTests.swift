@@ -3,17 +3,17 @@ import Testing
 
 @Suite struct ContractionFixes {
     @Test func restoresTheApostropheKeepingTheFirstLettersCase() {
-        let edits = Contractions.edits(in: "Doesnt matter, im sure Ive seen they dont care", language: "en")
+        let edits = Contractions.edits(in: "Doesnt matter, im sure. Ive seen they dont care", language: "en")
         #expect(edits == [
             TextEdit(range: 0..<6, original: "Doesnt", replacement: "Doesn't"),
             TextEdit(range: 15..<17, original: "im", replacement: "I'm"),
-            TextEdit(range: 23..<26, original: "Ive", replacement: "I've"),
-            TextEdit(range: 37..<41, original: "dont", replacement: "don't"),
+            TextEdit(range: 24..<27, original: "Ive", replacement: "I've"),
+            TextEdit(range: 38..<42, original: "dont", replacement: "don't"),
         ])
     }
 
     @Test func leavesRealWordsAlone() {
-        let text = "We were sure its shell was ill, well, lets say the id cant fit and the wont stays"
+        let text = "We were sure its shell was ill, well, lets say the id cant fit and the wont stays, whos car"
         #expect(Contractions.edits(in: text, language: "en").isEmpty)
     }
 
@@ -32,6 +32,10 @@ import Testing
     }
 
     @Test func leavesWordsGluedToSymbolsAlone() {
-        #expect(Contractions.edits(in: "@dont dont_x file.dont #dont dont.txt", language: "en").isEmpty)
+        #expect(Contractions.edits(in: "@dont dont_x file.dont #dont dont.txt (im) {\"dont\": true} x=dont", language: "en").isEmpty)
+    }
+
+    @Test func leavesCapitalisedWordsOutsideASentenceStartAlone() {
+        #expect(Contractions.edits(in: "Jony Ive designed it with Arent Fox", language: "en").isEmpty)
     }
 }
