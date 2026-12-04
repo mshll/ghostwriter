@@ -1,6 +1,6 @@
 /// Finds the corrections for a text: edits proposed by a writing model, the spell checker and common spelling
 /// variants, each kept only when the suggestion model reads the edited text as clearly more likely than the text
-/// as written.
+/// as written, and English contractions missing their apostrophe, always.
 @MainActor
 public struct Corrector {
     /// The whole text corrected.
@@ -18,9 +18,10 @@ public struct Corrector {
         public var proposed = 0, keptProposed = 0
         public var spelled = 0, knownWords = 0, keptSpelled = 0
         public var variants = 0, keptVariants = 0
+        public var contractions = 0
 
         public var description: String {
-            "writing model \(keptProposed)/\(proposed), spelling \(keptSpelled)/\(spelled) (\(knownWords) known words), variants \(keptVariants)/\(variants)"
+            "writing model \(keptProposed)/\(proposed), spelling \(keptSpelled)/\(spelled) (\(knownWords) known words), variants \(keptVariants)/\(variants), contractions \(contractions)"
         }
     }
 
@@ -48,7 +49,9 @@ public struct Corrector {
     /// spell checker proposes nothing. No edit changes a word in `ignoredWords` (lowercased). The spell checker
     /// alone leaves words `isKnownWord` says the person writes often, but its fix still counts as agreement when
     /// the writing model proposes the same one. `sentenceStart`, the words of the sentence before a `text` that
-    /// starts mid-sentence, is read before `text` when scoring; `propose` gets it on its own.
+    /// starts mid-sentence, is read before `text` when scoring; `propose` gets it on its own. A contraction missing
+    /// its apostrophe is fixed with or without `score`, also in a word the person writes often, and wins over a
+    /// writing model edit that only writes the same fix or its expansion.
     public func corrections(
         in text: String, language: String?, propose: Propose?, score: EditVerifier.Score?,
         ignoredWords: Set<String> = [], isKnownWord: (String) async -> Bool = { _ in false }, proposesFirst: Bool = false,
@@ -61,10 +64,13 @@ public struct Corrector {
         func allowed(_ edits: [TextEdit]) -> [TextEdit] {
             edits.filter { edit in !Self.words(in: edit.original).contains { ignoredWords.contains($0) } }
         }
+        let contractions = allowed(Contractions.edits(in: text, language: language))
         guard let score else {
             let fromLate = try await late
             let (edits, error) = early ?? fromLate
-            return Outcome(edits: allowed(edits), proposerError: error)
+            var counts = Counts()
+            let withContractions = Self.withContractions(allowed(edits), contractions, counts: &counts)
+            return Outcome(edits: withContractions, proposerError: error, counts: counts)
         }
         var counts = Counts()
         var spelled: [ScoredEdit] = []
@@ -92,9 +98,30 @@ public struct Corrector {
         counts.keptSpelled = fromSpelling.count
         counts.variants = variants.count
         counts.keptVariants = fromVariants.count
+        let withContractions = Self.withContractions(fromModel, contractions, counts: &counts)
         return Outcome(
-            edits: Self.merge(fromModel, allowed(Self.merge(fromSpelling, fromVariants))), proposerError: proposerError, counts: counts
+            edits: Self.merge(withContractions, allowed(Self.merge(fromSpelling, fromVariants))), proposerError: proposerError, counts: counts
         )
+    }
+
+    /// The writing model's edits, less those that only reword a contraction, then the contraction fixes.
+    static func withContractions(_ proposed: [TextEdit], _ contractions: [TextEdit], counts: inout Counts) -> [TextEdit] {
+        let kept = proposed.filter { edit in !contractions.contains { onlyRewords(edit, $0) } }
+        let merged = merge(kept, contractions)
+        counts.contractions = merged.count - kept.count
+        return merged
+    }
+
+    /// Whether `edit` writes only what the contraction fix `word` would, or its expansion, around unchanged punctuation.
+    static func onlyRewords(_ edit: TextEdit, _ word: TextEdit) -> Bool {
+        guard edit.range.lowerBound <= word.range.lowerBound, edit.range.upperBound >= word.range.upperBound else { return false }
+        let original = Array(edit.original)
+        let start = word.range.lowerBound - edit.range.lowerBound
+        let prefix = String(original[..<start])
+        let suffix = String(original[(start + word.range.count)...])
+        guard (prefix + suffix).allSatisfy({ !$0.isLetter && !$0.isNumber }), edit.replacement.hasPrefix(prefix),
+              edit.replacement.hasSuffix(suffix), edit.replacement.count >= prefix.count + suffix.count else { return false }
+        return Contractions.isSameFix(String(edit.replacement.dropFirst(prefix.count).dropLast(suffix.count)), for: word)
     }
 
     /// `score` with `sentenceStart` read before the text.

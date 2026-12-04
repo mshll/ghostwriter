@@ -378,6 +378,70 @@ private actor Seen {
         #expect(outcome.edits.map(\.replacement) == ["the"])
     }
 
+    @Test func aMissingApostropheIsRestoredWithoutAMargin() async throws {
+        let outcome = try await Corrector(proposedMargin: 3, spellingMargin: 3, agreedMargin: 0.5).corrections(
+            in: "The new build doesnt open on my laptop.", language: "en",
+            propose: { _ in "The new build doesn\u{2019}t open on my laptop." },
+            score: { _, continuation in continuation.hasPrefix("doesn\u{2019}t") || continuation.hasPrefix("doesn't") ? -4 : -5 },
+            isKnownWord: { _ in true }
+        )
+        #expect(outcome.edits == [TextEdit(range: 14..<20, original: "doesnt", replacement: "doesn't")])
+        #expect(outcome.counts.contractions == 1)
+    }
+
+    @Test func aWritingModelExpansionOfAContractionLosesToTheApostrophe() async throws {
+        let outcome = try await corrector.corrections(
+            in: "The new build doesnt open on my laptop.", language: "en",
+            propose: { _ in "The new build does not open on my laptop." },
+            score: { _, continuation in continuation.hasPrefix("does not") ? -1 : -9 }
+        )
+        #expect(outcome.counts.keptProposed == 1)
+        #expect(outcome.edits == [TextEdit(range: 14..<20, original: "doesnt", replacement: "doesn't")])
+    }
+
+    @Test func anExpansionBeforePunctuationLosesToTheApostrophe() async throws {
+        let outcome = try await corrector.corrections(
+            in: "It just doesnt.", language: "en", propose: { _ in "It just does not." },
+            score: { _, continuation in continuation.hasPrefix("does not") ? -1 : -9 }
+        )
+        #expect(outcome.edits == [TextEdit(range: 8..<14, original: "doesnt", replacement: "doesn't")])
+    }
+
+    @Test func aWritingModelEditOverMoreThanTheContractionWins() async throws {
+        let outcome = try await corrector.corrections(
+            in: "i dont know", language: "en", propose: { _ in "I don't know" },
+            score: { _, continuation in continuation.hasPrefix("I don't") ? -1 : -9 }
+        )
+        #expect(outcome.edits == [TextEdit(range: 0..<6, original: "i dont", replacement: "I don't")])
+        #expect(outcome.counts.contractions == 0)
+    }
+
+    @Test func aWritingModelEditThatFixesMoreThanTheApostropheWins() async throws {
+        let capitalised = try await corrector.corrections(
+            in: "dont worry about it.", language: "en", propose: { _ in "Don't worry about it." },
+            score: { _, continuation in continuation.hasPrefix("Don't") ? -1 : -9 }
+        )
+        #expect(capitalised.edits.map(\.replacement) == ["Don't"])
+        let agreement = try await corrector.corrections(
+            in: "he dont care", language: "en", propose: { _ in "he doesn't care" },
+            score: { _, continuation in continuation.hasPrefix("doesn't") ? -1 : -9 }
+        )
+        #expect(agreement.edits.map(\.replacement) == ["doesn't"])
+        #expect(agreement.counts.contractions == 0)
+    }
+
+    @Test func anIgnoredContractionIsLeftAlone() async throws {
+        let outcome = try await corrector.corrections(
+            in: "it doesnt open", language: "en", propose: nil, score: { _, _ in -1 }, ignoredWords: ["doesnt"]
+        )
+        #expect(outcome.edits.isEmpty)
+    }
+
+    @Test func withoutTheSuggestionModelContractionsAreStillFixed() async throws {
+        let outcome = try await corrector.corrections(in: "it doesnt open", language: "en", propose: nil, score: nil)
+        #expect(outcome.edits.map(\.replacement) == ["doesn't"])
+    }
+
     @Test func withoutTheSuggestionModelTheProposalStandsUnlessItRewrites() async throws {
         let kept = try await corrector.corrections(in: "I think its fine", language: "en", propose: { _ in "I think it's fine" }, score: nil)
         #expect(kept.edits.map(\.replacement) == ["it's"])

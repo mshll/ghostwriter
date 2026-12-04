@@ -40,7 +40,7 @@ extension TypoFix {
 }
 
 extension Correction {
-    /// The replaced words in the corrected text, without the spaces around them; deletions have none.
+    /// Each word of the replacements in the corrected text, in order; deletions have none.
     public var changedWords: [CaretWord] {
         let corrected = Array(corrected)
         let caret = caretAfter
@@ -48,18 +48,19 @@ extension Correction {
         var words: [CaretWord] = []
         for edit in edits {
             defer { growth += edit.replacement.count - edit.range.count }
-            let leading = edit.replacement.prefix(while: \.isWhitespace).count
-            let word = edit.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !word.isEmpty else { continue }
-            let start = edit.range.lowerBound + growth + leading
-            let end = start + word.count
-            if end <= caret {
-                words.append(CaretWord(word: word, endingBeforeCaret: String(corrected[start..<caret])))
-            } else {
-                let offset = start >= caret
-                    ? String(corrected[caret..<start]).utf16.count
-                    : -String(corrected[start..<caret]).utf16.count
-                words.append(CaretWord(word: word, untilCaret: nil, span: TextSpan(offset: offset, length: word.utf16.count)))
+            var start = edit.range.lowerBound + growth
+            for word in TextEdit.tokens(edit.replacement) {
+                defer { start += word.count }
+                guard word.first?.isWhitespace == false else { continue }
+                let end = start + word.count
+                if end <= caret {
+                    words.append(CaretWord(word: word, endingBeforeCaret: String(corrected[start..<caret])))
+                } else {
+                    let offset = start >= caret
+                        ? String(corrected[caret..<start]).utf16.count
+                        : -String(corrected[start..<caret]).utf16.count
+                    words.append(CaretWord(word: word, untilCaret: nil, span: TextSpan(offset: offset, length: word.utf16.count)))
+                }
             }
         }
         return words

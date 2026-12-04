@@ -20,9 +20,9 @@ public struct Misspelling: Sendable, Hashable {
 @MainActor
 public enum SpellCheck {
     static let maxGuesses = 4
-    static let sentenceEnds: Set<Character> = [".", "!", "?", "\n", "。", "！", "？", "؟"]
+    nonisolated static let sentenceEnds: Set<Character> = [".", "!", "?", "\n", "。", "！", "？", "؟"]
     private static let attachedToWord: Set<Character> = ["@", "#", "/", "\\", "_", "-", ":", "$", "%", "&", "=", "+", "~", "`", "*"]
-    private static let apostrophes: Set<Character> = ["'", "\u{2019}"]
+    private nonisolated static let apostrophes: Set<Character> = ["'", "\u{2019}"]
 
     public static func endsSentence(_ text: String) -> Bool {
         text.last.map { sentenceEnds.contains($0) && !$0.isNewline } ?? false
@@ -83,7 +83,7 @@ public enum SpellCheck {
         var word: String
     }
 
-    static func tokens(in characters: [Character]) -> [Token] {
+    nonisolated static func tokens(in characters: [Character]) -> [Token] {
         var result: [Token] = []
         var start: Int?
         for offset in 0...characters.count {
@@ -101,7 +101,7 @@ public enum SpellCheck {
         return result
     }
 
-    private static func isWordCharacter(_ characters: [Character], at offset: Int, start: Int?) -> Bool {
+    private nonisolated static func isWordCharacter(_ characters: [Character], at offset: Int, start: Int?) -> Bool {
         let character = characters[offset]
         if character.isLetter || character.isNumber { return true }
         guard start != nil, apostrophes.contains(character), offset + 1 < characters.count else { return false }
@@ -122,7 +122,7 @@ public enum SpellCheck {
         return true
     }
 
-    static func isSentenceStart(_ offset: Int, in characters: [Character]) -> Bool {
+    nonisolated static func isSentenceStart(_ offset: Int, in characters: [Character]) -> Bool {
         var index = offset - 1
         while index >= 0, characters[index] == " " || characters[index] == "\t" || characters[index] == "\"" || characters[index] == "(" {
             index -= 1
