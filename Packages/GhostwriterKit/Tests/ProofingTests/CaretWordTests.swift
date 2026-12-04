@@ -60,4 +60,37 @@ import Testing
         #expect(words.first?.span.length == 3)
         #expect((words.first?.span.offset ?? 0) > 0)
     }
+
+    @Test func changedWordsSplitAReplacementOfSeveralWords() {
+        let correction = Correction(
+            scope: CorrectionScope(text: "I was mising word", caret: 17, isSelection: false),
+            edits: [TextEdit(range: 6..<12, original: "mising", replacement: "missing a")]
+        )
+        #expect(correction.changedWords == [
+            CaretWord(word: "missing", untilCaret: "missing a word", span: TextSpan(offset: -14, length: 7)),
+            CaretWord(word: "a", untilCaret: "a word", span: TextSpan(offset: -6, length: 1)),
+        ])
+    }
+
+    @Test func changedWordsSplitAtANewline() {
+        let correction = Correction(
+            scope: CorrectionScope(text: "one two\nthree", caret: 13, isSelection: false),
+            edits: [TextEdit(range: 4..<8, original: "two\n", replacement: "two\nfour ")]
+        )
+        #expect(correction.changedWords == [
+            CaretWord(word: "two", untilCaret: "two\nfour three", span: TextSpan(offset: -14, length: 3)),
+            CaretWord(word: "four", untilCaret: "four three", span: TextSpan(offset: -10, length: 4)),
+        ])
+    }
+
+    @Test func changedWordsAfterTheCaretSplitWithTheirOwnOffsets() {
+        let correction = Correction(
+            scope: CorrectionScope(text: "I was mising word", caret: 5, isSelection: false),
+            edits: [TextEdit(range: 6..<12, original: "mising", replacement: "missing a")]
+        )
+        #expect(correction.changedWords == [
+            CaretWord(word: "missing", untilCaret: nil, span: TextSpan(offset: 1, length: 7)),
+            CaretWord(word: "a", untilCaret: nil, span: TextSpan(offset: 9, length: 1)),
+        ])
+    }
 }
