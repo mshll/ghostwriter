@@ -6,15 +6,13 @@ import GWCore
 enum TerminalCapability: Equatable {
     /// Screen text and character bounds.
     case bounds
-    /// Screen text, no bounds.
-    case grid
     case none
 
     static func of(role: String, parameterizedAttributes: Set<String>) -> TerminalCapability {
-        guard role == kAXTextAreaRole, parameterizedAttributes.contains(kAXStringForRangeParameterizedAttribute) else {
-            return .none
-        }
-        return parameterizedAttributes.contains(kAXBoundsForRangeParameterizedAttribute) ? .bounds : .grid
+        guard role == kAXTextAreaRole, parameterizedAttributes.contains(kAXStringForRangeParameterizedAttribute),
+              parameterizedAttributes.contains(kAXBoundsForRangeParameterizedAttribute)
+        else { return .none }
+        return .bounds
     }
 }
 
@@ -27,8 +25,6 @@ struct TerminalPrompt {
     var cellWidth: CGFloat?
     var textPath: ReadDiagnostics.TextPath
     var caretSource: ReadDiagnostics.CaretSource
-    /// Set when the text can lag behind the screen.
-    var rereadAfter: Duration?
 }
 
 enum TerminalRead {
@@ -73,9 +69,6 @@ enum TerminalScreenSources {
         guard AppCatalog.terminals.contains(app.identity.bundleID) else { return .notTerminal }
         switch TerminalCapability.of(role: role, parameterizedAttributes: try element.parameterizedAttributeNames()) {
         case .bounds: return .source(AXBoundsTerminalSource())
-        case .grid:
-            let scrollBar = try GridTerminalSource.scrollBar(in: element.element(kAXParentAttribute))
-            return scrollBar == nil ? .unsupported : .source(GridTerminalSource())
         case .none: return .unsupported
         }
     }
@@ -174,88 +167,5 @@ struct OrcaTerminalSource: TerminalScreenSource {
             textPath: .none,
             caretSource: .none
         ))
-    }
-}
-
-/// For terminals that give their screen text but no character bounds. The caret cell comes from the pty's window
-/// size laid over the pane's frame, which holds only when the text is exactly the visible screen: a screen with
-/// scrollback is refused, since its text does not tell how far it is scrolled. Only a pane in a scroll area with a
-/// vertical scroll bar can show that it has none.
-struct GridTerminalSource: TerminalScreenSource {
-    static let maxScreenLength = 100_000
-    /// The text comes from a cache the terminal refreshes every 500 ms.
-    static let textLag: Duration = .milliseconds(550)
-
-    func read(_ element: AXElement, app: AppTarget) throws(AXFailure) -> TerminalRead {
-        let attributes = try element.values([kAXPositionAttribute, kAXSizeAttribute, kAXParentAttribute])
-        guard let frame = FieldReader.frame(attributes) else { return .ineligible(.unreadable) }
-        guard try !mayHaveScrollback(AXDecode.element(attributes[kAXParentAttribute])) else {
-            return .ineligible(.terminalShell)
-        }
-        // The whole value, not a range: the character count is in graphemes while ranges are UTF-16.
-        guard let screen = try element.string(kAXValueAttribute), !screen.isEmpty,
-              (screen as NSString).length <= Self.maxScreenLength,
-              let prompt = TerminalAgentPrompt.find(in: screen, cursor: nil)
-        else { return .ineligible(.terminalShell) }
-        guard let scale = TerminalGrid.displayScale(containing: frame),
-              let grid = TerminalGrid.fit(frame: frame, sizes: PtyWindowSizes.of(pid: app.identity.pid), displayScale: scale)
-        else { return .ineligible(.unreadable) }
-        guard Self.screenFits(screen, rows: grid.rows, columns: grid.columns) else { return .ineligible(.terminalShell) }
-
-        let text = screen as NSString
-        let ends = [prompt.anchor.upperBound] + (prompt.draftStart.map { [$0] } ?? [])
-        guard !ends.contains(where: { TerminalGrid.hasUncertainWidth(TerminalGrid.rowText(through: $0, in: text)) }) else {
-            return .ineligible(.unreadable)
-        }
-        let position = TerminalGrid.position(after: prompt.anchor, in: text)
-        guard let caret = grid.caretRect(row: position.row, column: position.column) else {
-            return .ineligible(.unreadable)
-        }
-        let draftStart = prompt.draftStart.flatMap { offset in
-            let start = TerminalGrid.position(after: NSRange(location: offset, length: 0), in: text)
-            return grid.cellRect(row: start.row, column: start.column)
-        } ?? caret
-        let right = max(frame.maxX, caret.maxX)
-
-        return .prompt(TerminalPrompt(
-            textBefore: prompt.textBefore,
-            textAfter: prompt.textAfter,
-            caret: caret,
-            fieldFrame: CGRect(
-                x: draftStart.minX, y: draftStart.minY, width: right - draftStart.minX, height: caret.maxY - draftStart.minY
-            ),
-            transcript: prompt.transcript,
-            cellWidth: grid.cell.width,
-            textPath: .value,
-            caretSource: .grid,
-            rereadAfter: Self.textLag
-        ))
-    }
-
-    static func scrollBar(in parent: AXElement?) throws(AXFailure) -> AXElement? {
-        guard let parent else { return nil }
-        let attributes = try parent.values([kAXRoleAttribute, kAXVerticalScrollBarAttribute])
-        guard AXDecode.string(attributes[kAXRoleAttribute]) == kAXScrollAreaRole else { return nil }
-        return AXDecode.element(attributes[kAXVerticalScrollBarAttribute])
-    }
-
-    /// The scroll bar shows a value indicator exactly when there is scrollback.
-    private func mayHaveScrollback(_ parent: AXElement?) throws(AXFailure) -> Bool {
-        guard let scrollBar = try Self.scrollBar(in: parent) else { return true }
-        guard let children = try scrollBar.value(kAXChildrenAttribute) as? [AnyObject] else { return true }
-        for child in children {
-            guard let role = try AXDecode.element(child)?.string(kAXRoleAttribute), role != kAXValueIndicatorRole else {
-                return true
-            }
-        }
-        return false
-    }
-
-    /// Whether each line of the text is one screen row: no more lines than rows, none wrapped past the last column.
-    /// A trailing newline ends the last line rather than starting another.
-    static func screenFits(_ screen: String, rows: Int, columns: Int) -> Bool {
-        var lines = screen.split(separator: "\n", omittingEmptySubsequences: false)
-        if screen.hasSuffix("\n") { lines.removeLast() }
-        return lines.count <= rows && lines.allSatisfy { TerminalAgentPrompt.columns(String($0)) <= columns }
     }
 }

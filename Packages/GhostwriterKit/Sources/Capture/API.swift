@@ -33,7 +33,7 @@ public struct ReadDiagnostics: Sendable, Hashable {
     }
 
     public enum CaretSource: String, Sendable {
-        case previousCharacter, nextCharacter, collapsedRange, textMarker, grid, estimate, none
+        case previousCharacter, nextCharacter, collapsedRange, textMarker, estimate, none
     }
 
     public var bundleID: String

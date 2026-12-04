@@ -8,7 +8,6 @@ struct ReadOutcome: Sendable {
     var result: ReadResult
     var diagnostics: ReadDiagnostics
     var retrySoon: Bool
-    var rereadAfter: Duration?
     var terminalReadable: Bool?
 }
 
@@ -82,7 +81,6 @@ actor CaptureWorker {
             bundleID: app.identity.bundleID, duration: .zero, textPath: .none, caretSource: .none, reason: nil
         )
         var retrySoon = false
-        var rereadAfter: Duration?
         var terminalReadable: Bool?
         let result: ReadResult
         if SecureInput.isEnabled {
@@ -94,7 +92,7 @@ actor CaptureWorker {
             do {
                 (result, retrySoon) = try readFocused(
                     app, rule: rule, readsTerminalAgentPrompts: readsTerminalAgentPrompts, diagnostics: &diagnostics,
-                    rereadAfter: &rereadAfter, terminalReadable: &terminalReadable
+                    terminalReadable: &terminalReadable
                 )
                 retrySoon = retrySoon || preparing
             } catch {
@@ -113,7 +111,7 @@ actor CaptureWorker {
         diagnostics.axCalls = AXElement.callCount - callsBefore
         Self.signposter.endInterval("FieldRead", signpost, "\(diagnostics.axCalls) calls")
         return ReadOutcome(
-            pid: app.identity.pid, result: result, diagnostics: diagnostics, retrySoon: retrySoon, rereadAfter: rereadAfter,
+            pid: app.identity.pid, result: result, diagnostics: diagnostics, retrySoon: retrySoon,
             terminalReadable: terminalReadable
         )
     }
@@ -146,7 +144,7 @@ actor CaptureWorker {
 
     private func readFocused(
         _ app: AppTarget, rule: AppRule, readsTerminalAgentPrompts: Bool, diagnostics: inout ReadDiagnostics,
-        rereadAfter: inout Duration?, terminalReadable: inout Bool?
+        terminalReadable: inout Bool?
     ) throws(AXFailure) -> (ReadResult, Bool) {
         let appElement = AXElement.application(app.identity.pid)
         guard let focused = try appElement.element(kAXFocusedUIElementAttribute) else {
@@ -168,7 +166,7 @@ actor CaptureWorker {
             if fieldContext.verdict == nil { observeField(focused) } else { unobserveField() }
         }
         if let verdict = fieldContext.verdict { return (.ineligible(verdict), false) }
-        return (try reader.read(fieldContext, diagnostics: &diagnostics, rereadAfter: &rereadAfter), false)
+        return (try reader.read(fieldContext, diagnostics: &diagnostics), false)
     }
 
     private static func isExcluded(_ app: AppTarget, rule: AppRule) -> Bool {

@@ -1,8 +1,9 @@
 import Foundation
 
 /// The input box of a coding agent running in a terminal, found in the terminal's screen text. The prompt line
-/// must be closed off by a rule or box border directly above and below: a shell prompt or an option menu uses
-/// the same glyphs on a line of its own.
+/// must be closed off by a rule or box border directly above and below, or, in a box drawn only as shading, by
+/// blank rows with only the agent's status and hint lines under the lower one: a shell prompt, an option menu or a
+/// quote in an editor uses the same glyphs on a line of its own.
 struct TerminalAgentPrompt: Equatable {
     var textBefore: String
     var textAfter: String
@@ -50,12 +51,14 @@ struct TerminalAgentPrompt: Equatable {
     }
 
     /// `cursor` is the terminal's cursor as a UTF-16 offset of `screen`. Agents that draw their own caret leave
-    /// the terminal cursor outside the box; then the caret is taken to be at the end of the draft.
+    /// the terminal cursor outside the box; then the caret is taken to be at the end of the draft. Some terminals
+    /// give a cell nothing was written to as U+0000; it reads as a space, one UTF-16 unit like it.
     static func find(in screen: String, cursor: Int?) -> TerminalAgentPrompt? {
-        let rows = rows(of: screen as NSString)
+        let rows = rows(of: screen.replacingOccurrences(of: "\0", with: " ") as NSString)
         guard let promptIndex = rows.lastIndex(where: { prefix(of: $0.string) != nil }),
               let prefix = prefix(of: rows[promptIndex].string), promptIndex > 0,
               let segments = segments(rows, promptIndex: promptIndex, prefix: prefix)
+                ?? shadedSegments(rows, promptIndex: promptIndex, prefix: prefix, cursor: cursor)
         else { return nil }
         let promptRow = rows[promptIndex]
         let firstText = segments[0].trimmed as String
@@ -197,6 +200,46 @@ struct TerminalAgentPrompt: Equatable {
             index += 1
         }
         return nil
+    }
+
+    /// A shell prompt over a command's output has the same rows; only the terminal cursor in the draft, or on the
+    /// cell right after it, tells the box apart.
+    private static func shadedSegments(_ rows: [Row], promptIndex: Int, prefix: Prefix, cursor: Int?) -> [Segment]? {
+        guard !prefix.boxed, let cursor, isBlank(rows[promptIndex - 1].string) else { return nil }
+        var segments: [Segment] = []
+        var index = promptIndex
+        while index < rows.count, index - promptIndex < maxDraftRows {
+            let row = rows[index]
+            if index > promptIndex, isBlank(row.string) {
+                guard closesShadedBox(rows[(index + 1)...], prefix: prefix),
+                      cursor >= segments[0].start, cursor <= row.location else { return nil }
+                return segments
+            }
+            guard index == promptIndex || isContinuation(row.string, prefix: prefix) else { return nil }
+            let start = min(prefix.contentColumn, row.text.length)
+            let raw = row.text.substring(from: start) as NSString
+            segments.append(Segment(start: row.location + start, raw: raw, isFull: false))
+            index += 1
+        }
+        return nil
+    }
+
+    /// The agent draws its status line at the draft column and a hint row no further left as the last rows on the
+    /// screen; the screen text may end with the empty row after a final newline.
+    private static func closesShadedBox(_ rows: ArraySlice<Row>, prefix: Prefix) -> Bool {
+        var lines = rows.map(\.string)
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        guard lines.count == 2, let status = indent(of: lines[0]), let hint = indent(of: lines[1]) else { return false }
+        return status == prefix.contentColumn && hint >= prefix.contentColumn
+    }
+
+    private static func indent(of text: String) -> Int? {
+        let indent = text.prefix { $0 == " " }.count
+        return indent < text.count ? indent : nil
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.allSatisfy { $0 == " " }
     }
 
     private static func isContinuation(_ text: String, prefix: Prefix) -> Bool {
