@@ -21,8 +21,8 @@ public struct Misspelling: Sendable, Hashable {
 public enum SpellCheck {
     static let maxGuesses = 4
     static let sentenceEnds: Set<Character> = [".", "!", "?", "\n", "。", "！", "？", "؟"]
-    private static let attachedToWord: Set<Character> = ["@", "#", "/", "\\", "_", "-", ":", "$", "%", "&", "=", "+", "~", "`", "*"]
-    private static let apostrophes: Set<Character> = ["'", "\u{2019}"]
+    private nonisolated static let attachedToWord: Set<Character> = ["@", "#", "/", "\\", "_", "-", ":", "$", "%", "&", "=", "+", "~", "`", "*"]
+    private nonisolated static let apostrophes: Set<Character> = ["'", "\u{2019}"]
 
     public static func endsSentence(_ text: String) -> Bool {
         text.last.map { sentenceEnds.contains($0) && !$0.isNewline } ?? false
@@ -83,7 +83,7 @@ public enum SpellCheck {
         var word: String
     }
 
-    static func tokens(in characters: [Character]) -> [Token] {
+    nonisolated static func tokens(in characters: [Character]) -> [Token] {
         var result: [Token] = []
         var start: Int?
         for offset in 0...characters.count {
@@ -101,7 +101,7 @@ public enum SpellCheck {
         return result
     }
 
-    private static func isWordCharacter(_ characters: [Character], at offset: Int, start: Int?) -> Bool {
+    private nonisolated static func isWordCharacter(_ characters: [Character], at offset: Int, start: Int?) -> Bool {
         let character = characters[offset]
         if character.isLetter || character.isNumber { return true }
         guard start != nil, apostrophes.contains(character), offset + 1 < characters.count else { return false }
@@ -113,13 +113,15 @@ public enum SpellCheck {
         guard word.count >= 3, word.allSatisfy({ $0.isLetter || apostrophes.contains($0) }) else { return false }
         if word.dropFirst().contains(where: \.isUppercase) { return false }
         if let first = word.first, first.isUppercase, !isSentenceStart(token.start, in: characters) { return false }
-        if token.start > 0, attachedToWord.contains(characters[token.start - 1]) || characters[token.start - 1] == "." { return false }
-        if token.end < characters.count {
-            let next = characters[token.end]
-            if attachedToWord.contains(next) { return false }
-            if next == "." || next == "'", token.end + 1 < characters.count, characters[token.end + 1].isLetter { return false }
-        }
-        return true
+        return !isGluedToSymbol(token, in: characters)
+    }
+
+    nonisolated static func isGluedToSymbol(_ token: Token, in characters: [Character]) -> Bool {
+        if token.start > 0, attachedToWord.contains(characters[token.start - 1]) || characters[token.start - 1] == "." { return true }
+        guard token.end < characters.count else { return false }
+        let next = characters[token.end]
+        if attachedToWord.contains(next) { return true }
+        return (next == "." || next == "'") && token.end + 1 < characters.count && characters[token.end + 1].isLetter
     }
 
     static func isSentenceStart(_ offset: Int, in characters: [Character]) -> Bool {
