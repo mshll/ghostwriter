@@ -121,7 +121,7 @@ struct FieldReader {
 
         if AppCatalog.browsers.contains(bundleID), webArea == nil { return rejected(.addressBar) }
         var canvas: CanvasDocument?
-        if ancestry.domTokens.contains(CanvasDocument.mirrorClass) {
+        if CanvasDocument.isMirror(frameURLs: ancestry.webAreaURLs) {
             guard role == kAXTextAreaRole, let webArea, let document = try CanvasDocument(in: webArea) else {
                 return rejected(.notTextInput)
             }
@@ -217,12 +217,20 @@ struct FieldReader {
             kAXSelectedTextRangeAttribute, kAXNumberOfCharactersAttribute, kAXPositionAttribute, kAXSizeAttribute,
             AXName.markedRange,
         ])
-        let frame = try context.canvas.map { canvas throws(AXFailure) in try canvas.pagesFrame() } ?? Self.frame(attributes)
+        var frame = Self.frame(attributes)
+        var drawnCaret: CGRect?
+        if let canvas = context.canvas {
+            guard let caret = try canvas.caret() else { return .ineligible(.unreadable) }
+            drawnCaret = caret
+            frame = try canvas.pageFrame(around: caret)
+        }
         let count = AXDecode.int(attributes[kAXNumberOfCharactersAttribute])
 
         var text: ExtractedText?
         if let selection = AXDecode.range(attributes[kAXSelectedTextRangeAttribute]) {
-            text = try TextExtractor.range(element, selection: selection, count: count)
+            text = try TextExtractor.range(
+                element, selection: selection, count: count, indexedByMarkers: context.canvas != nil
+            )
         }
         if text == nil {
             text = try TextExtractor.markers(element)
@@ -238,9 +246,8 @@ struct FieldReader {
         var style = try style(context, text: text)
         let caret: CaretLocator.Caret
         let visibleTextEnd: CGFloat?
-        if let canvas = context.canvas {
-            guard let rect = try canvas.caret() else { return .ineligible(.unreadable) }
-            caret = CaretLocator.Caret(rect: rect, source: .drawnCaret)
+        if let drawnCaret {
+            caret = CaretLocator.Caret(rect: drawnCaret, source: .drawnCaret)
             visibleTextEnd = nil
         } else {
             caret = try CaretLocator.caret(

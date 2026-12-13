@@ -26,7 +26,9 @@ enum TextExtractor {
     /// Chromium caps `AXNumberOfCharacters` and `AXValue` at this many UTF-16 units; `AXStringForRange` still reaches the rest.
     private static let chromiumLengthCap = 10_000
 
-    static func range(_ element: AXElement, selection: CFRange, count: Int?) throws(AXFailure) -> ExtractedText? {
+    static func range(
+        _ element: AXElement, selection: CFRange, count: Int?, indexedByMarkers: Bool = false
+    ) throws(AXFailure) -> ExtractedText? {
         let limit = FieldReader.maxLength
         guard (0...limit).contains(selection.location), (0...limit).contains(selection.length) else { return nil }
         let selectionEnd = selection.location + selection.length
@@ -43,7 +45,10 @@ enum TextExtractor {
         guard let value = try element.string(kAXValueAttribute) else { return nil }
         let full = value as NSString
         guard full.length <= limit, selectionEnd <= full.length else { return nil }
-        var text = slice(full, offset: 0, selection: try valueSelection(element, selection, in: full), total: full.length, path: .value)
+        let valueSelection = indexedByMarkers
+            ? try markerSelection(element, selection, in: full)
+            : try valueSelection(element, selection, in: full)
+        var text = slice(full, offset: 0, selection: valueSelection, total: full.length, path: .value)
         text.location = .range(selection)
         return text
     }
@@ -57,6 +62,20 @@ enum TextExtractor {
               let indexedTail = try string(element, CFRange(location: end - tail, length: tail)),
               !indexedTail.isEqual(to: value.substring(with: NSRange(location: end - tail, length: tail))),
               let indexed = try string(element, CFRange(location: 0, length: end))
+        else { return selection }
+        return valueRange(of: selection, indexed: indexed, in: value) ?? selection
+    }
+
+    /// In a mirror whose `AXValue` has more line breaks than its selection offsets count, in WebKit as in Chromium, the
+    /// text that text markers give up to the caret counts the same characters as the offsets.
+    private static func markerSelection(_ element: AXElement, _ selection: CFRange, in value: NSString) throws(AXFailure) -> CFRange {
+        guard let selected = AXDecode.markerRange(try element.value(kAXSelectedTextMarkerRangeAttribute)),
+              let whole = AXDecode.markerRange(try element.parameterized(
+                  kAXTextMarkerRangeForUIElementParameterizedAttribute, element.ref
+              )),
+              let indexed = try string(
+                  element, from: AXTextMarkerRangeCopyStartMarker(whole), to: AXTextMarkerRangeCopyEndMarker(selected)
+              )
         else { return selection }
         return valueRange(of: selection, indexed: indexed, in: value) ?? selection
     }
