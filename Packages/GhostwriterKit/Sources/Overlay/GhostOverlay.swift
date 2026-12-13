@@ -403,7 +403,8 @@ public final class GhostOverlay {
         let firstLineRoom = width - paragraph.firstLineHeadIndent + paragraph.tailIndent
         let ghost = GhostLayout.wrappingFirstWord(text, font: font.font, room: firstLineRoom)
         let rest = GhostLayout.restOfLine(snapshot, range: range, font: font.font, suggestionWidth: 0)
-        let pushed = rest?.pushed ?? ""
+        let reflows = rest != nil && GhostLayout.wrapsLines(snapshot)
+        let pushed = reflows ? GhostLayout.paragraphTail(snapshot, width: width, font: font.font) : rest?.pushed ?? ""
         let string = NSMutableAttributedString(
             attributedString: GhostLayout.multilineString(ghost + pushed, attributes: attributes, paragraph: paragraph)
         )
@@ -422,6 +423,12 @@ public final class GhostOverlay {
                 range: NSRange(location: string.length - pushedLength, length: pushedLength)
             )
             placement.backdrops.append(backdrop)
+            if reflows, let cover = GhostLayout.reflowCover(
+                string, ghostLength: (ghost as NSString).length, placement: placement, field: snapshot.fieldFrame, inset: inset
+            ) {
+                placement.textClip.size.height = cover.clipBottom - placement.textClip.minY
+                placement.backdrops.append(GhostBackdrop(rect: cover.rect, color: backdrop.color))
+            }
         } else if let hint, !ghost.contains(where: \.isNewline), let color = attributes[.foregroundColor] as? NSColor {
             let textWidth = GhostLayout.textWidth(ghost, font: font.font)
             if textWidth + GhostLayout.hintGap + Keycap.width(hint) <= firstLineRoom,
