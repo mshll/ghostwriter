@@ -141,6 +141,14 @@ import Testing
         }
     }
 
+    @Test func blobFramesReadAsThePageThatMadeThem() throws {
+        #expect(try readable("blob:https://example.com/2a97117b-bf28-4feb-90f2-c2341bd7c7e1", inBrowser: true))
+        #expect(try readable("blob:null/2a97117b-bf28-4feb-90f2-c2341bd7c7e1", inBrowser: true))
+        #expect(try !readable("blob:chrome-extension://abcdef/2a97117b", inBrowser: true))
+        #expect(try !readable("blob:safari-web-extension://1234/2a97117b", inBrowser: true))
+        #expect(try !readable("blob:chrome-extension://abcdef/2a97117b", inBrowser: false))
+    }
+
     @Test func otherAppsRefuseExtensionPagesOnly() throws {
         for page in ["vscode-file://vscode-app/workbench.html", "app://obsidian.md/index.html", "file:///tmp/a.txt"] {
             #expect(try readable(page, inBrowser: false), "\(page)")
