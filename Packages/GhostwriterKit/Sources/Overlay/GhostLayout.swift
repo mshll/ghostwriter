@@ -388,6 +388,45 @@ enum GhostLayout {
         return CGRect(x: minX, y: fieldBottom, width: maxX - minX, height: max(maxY - fieldBottom, 0))
     }
 
+    /// The paragraph's text after the caret, as far as the field can show it below the caret's line.
+    static func paragraphTail(_ snapshot: FieldSnapshot, width: CGFloat, font: NSFont) -> String {
+        let lines = max(Int((snapshot.fieldFrame.maxY - snapshot.caretRect.minY) / max(snapshot.caretRect.height, 1)), 0) + 1
+        let perLine = Int(width / max(font.pointSize / 4, 1)) + 1
+        return String(snapshot.textAfter.prefix { !$0.isNewline }.prefix(lines * perLine))
+    }
+
+    /// A ghost inside a wrapping paragraph moves the host's text after it onto the lines below, where it is redrawn:
+    /// those lines are covered from margin to margin. The lines after the ghost's end that run below the field are
+    /// clipped, as the host would scroll them; `clipBottom` is where drawing stops.
+    @MainActor
+    static func reflowCover(
+        _ string: NSAttributedString, ghostLength: Int, placement: GhostPlacement, field: CGRect, inset: CGFloat
+    ) -> (rect: CGRect, clipBottom: CGFloat)? {
+        let storage = NSTextStorage(attributedString: string)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: placement.textRect.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        var lines: [CGRect] = []
+        var ghostEnd: CGFloat = 0
+        let lastGhostGlyph = layout.glyphIndexForCharacter(at: max(ghostLength - 1, 0))
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, glyphs, _ in
+            let line = rect.offsetBy(dx: placement.textRect.minX, dy: placement.textRect.minY)
+            lines.append(line)
+            if NSLocationInRange(lastGhostGlyph, glyphs) { ghostEnd = line.maxY }
+        }
+        guard lines.count > 1 else { return nil }
+        let fieldBottom = field.height >= 1 ? field.maxY - placement.frame.minY : .greatestFiniteMagnitude
+        let clipBottom = min(max(fieldBottom, ghostEnd), placement.textClip.maxY).rounded(.down)
+        let top = lines[1].minY.rounded(.down)
+        let bottom = min(lines[lines.count - 1].maxY.rounded(.up), clipBottom)
+        guard bottom > top else { return nil }
+        let margin = max(inset - fieldEdgeInset / 2, 0).rounded(.down)
+        let rect = CGRect(x: margin, y: top, width: max(placement.frame.width - 2 * margin, 0), height: bottom - top)
+        return (rect, clipBottom)
+    }
+
     static let besideFieldGap: CGFloat = 4
     static let besideFieldPadding = CGSize(width: 6, height: 3)
 

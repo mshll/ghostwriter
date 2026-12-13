@@ -66,14 +66,43 @@ import Testing
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+        let panelTop = try #require(NSScreen.screens.first).frame.height - (try #require(view.window).frame.maxY)
+        let caretLine = Int((caret.minY - panelTop) * scale)..<Int((caret.maxY - panelTop) * scale)
         func covered(from x: CGFloat) -> Bool {
             let columns = Int((x - field.minX) * scale)..<Int((x + 6 - field.minX) * scale)
-            return (0..<rep.pixelsHigh).contains { y in
+            return caretLine.contains { y in
                 columns.allSatisfy { (rep.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.99 }
             }
         }
         #expect(covered(from: caret.maxX + 1))
         #expect(!covered(from: caret.minX - 20))
+    }
+
+    @Test func midLineGhostThatWrapsCoversTheLinesItReflows() throws {
+        let field = CGRect(x: 100, y: 100, width: 300, height: 200)
+        let caret = CGRect(x: 360, y: 104, width: 1, height: 16)
+        var midLine = snapshot(caret: caret, field: field)
+        midLine.wrapsLines = true
+        midLine.textAfter = " the recording is being made with the stock tool on this Mac.\nNext paragraph"
+        let overlay = GhostOverlay()
+        #expect(overlay.show(" you can be sure that this is a screen", for: midLine))
+        defer { overlay.hide() }
+        let view = overlay.ghostView
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+        let panelTop = try #require(view.window).frame.maxY
+        let primaryHeight = try #require(NSScreen.screens.first).frame.height
+        func opaque(x: CGFloat, y: CGFloat) -> Bool {
+            let px = Int((x - field.minX) * scale)
+            let py = Int((y - (primaryHeight - panelTop)) * scale)
+            guard (0..<rep.pixelsWide).contains(px), (0..<rep.pixelsHigh).contains(py) else { return false }
+            return (rep.colorAt(x: px, y: py)?.alphaComponent ?? 0) > 0.99
+        }
+        let secondLine = caret.maxY + caret.height / 2
+        #expect(opaque(x: field.maxX - 12, y: secondLine))
+        #expect(opaque(x: field.minX + 12, y: secondLine))
+        #expect(!opaque(x: field.maxX - 12, y: caret.maxY + caret.height * 6))
     }
 
     @Test func pushedTextWithoutAFieldColorIsFullStrength() {
