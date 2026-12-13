@@ -150,11 +150,18 @@ enum SecretFieldHints {
 
 /// Browsers show web pages over these schemes; anything else there is browser or extension UI, such as a
 /// password manager popup. Other apps load their own UI over custom schemes, so only extension pages are refused.
+/// A `blob:` URL names the origin of the page that made it, and is judged as that page; an opaque origin (`null`)
+/// is a page's sandboxed frame, whose enclosing pages are judged on their own.
 enum PageScheme {
     private static let webPageSchemes: Set<String> = ["http", "https", "file", "about"]
 
     static func isReadable(_ url: URL, inBrowser: Bool) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return true }
+        if scheme == "blob" {
+            let origin = url.absoluteString.dropFirst("blob:".count)
+            if origin.hasPrefix("null/") { return true }
+            return URL(string: String(origin)).map { isReadable($0, inBrowser: inBrowser) } ?? false
+        }
         return inBrowser ? webPageSchemes.contains(scheme) : !scheme.hasSuffix("extension")
     }
 }
