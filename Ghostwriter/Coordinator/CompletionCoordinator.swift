@@ -1119,7 +1119,7 @@ final class CompletionCoordinator {
     /// Registered keys never reach `handleKey`, so each press clears what any other key press clears there.
     /// Hot keys fire in whichever app is in front: a press there acts on the field only if that app owns it.
     private func pressed(_ key: HotKey, _ action: () -> Void) {
-        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, let field, front != field.app.pid {
+        if let front = tracker.keyboardFocusPID(), let field, front != field.app.pid {
             fieldAppLeft()
             TextInserter.post(key, to: front)
             return
@@ -1807,7 +1807,7 @@ final class CompletionCoordinator {
 
     private func replaceSelection(in snapshot: FieldSnapshot, with text: String) {
         let pid = snapshot.app.pid
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+        if tracker.keyboardFocusPID() != pid {
             NSRunningApplication(processIdentifier: pid)?.activate()
         }
         let mode: InsertionMode = text.contains(where: \.isNewline) || text.count > 200 ? .paste : rule(for: snapshot).insertionMode ?? .standard

@@ -35,6 +35,7 @@ public enum BuiltInAppRules {
         }
         add(AppCatalog.passwordManagers) { AppRule(bundleID: $0, completionsEnabled: false, recordWriting: false) }
         add(AppCatalog.completionsOff) { AppRule(bundleID: $0, completionsEnabled: false) }
+        add(AppCatalog.launchers) { AppRule(bundleID: $0, recordWriting: false, tabAcceptEnabled: false) }
         add(AppCatalog.codeEditors) { AppRule(bundleID: $0, codeEditorCompletions: false) }
         add(AppCatalog.vsCodeForks) { AppRule(bundleID: $0, codeEditorCompletions: false) }
         add(AppCatalog.needsEnhancedUserInterface) { AppRule(bundleID: $0, needsEnhancedUserInterface: true) }
@@ -131,9 +132,12 @@ enum AppCatalog {
 
     static let completionsOff: Set<String> = [
         "com.apple.finder", "com.apple.iCal", "com.microsoft.Excel", "com.apple.Preview", "pl.maketheweb.cleanshotx",
-        "com.figma.Desktop", "com.runningwithcrayons.Alfred", "at.obdev.LaunchBar", "com.apple.systempreferences",
+        "com.figma.Desktop", "com.apple.systempreferences",
         "org.datavyu.datavyu",
     ]
+
+    /// Launchers complete their results with Tab, and what is typed there is a query, not writing.
+    static let launchers: Set<String> = ["com.runningwithcrayons.Alfred", "at.obdev.LaunchBar"]
 
     static let needsEnhancedUserInterface: Set<String> = [
         "com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta", "com.google.Chrome.dev",

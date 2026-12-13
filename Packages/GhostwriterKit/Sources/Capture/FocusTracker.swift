@@ -103,8 +103,8 @@ public final class FocusTracker {
 
     public func snapshot() async -> FieldSnapshot? {
         noteActivity()
-        guard let app = target ?? Self.appTarget(NSWorkspace.shared.frontmostApplication),
-              !isExcluded(app) else { return nil }
+        let focused = followKeyboardFocus()
+        guard let app = focused, !isExcluded(app) else { return nil }
         let outcome = await worker.read(
             app, rule: rule(for: app.identity.bundleID), readsTerminalAgentPrompts: readsTerminalAgentPrompts
         )
@@ -186,6 +186,22 @@ public final class FocusTracker {
         }
     }
 
+    /// A background app's panel, such as a launcher, opens and closes without an activation notification: each read
+    /// first moves to the app with keyboard focus.
+    private func followKeyboardFocus() -> AppTarget? {
+        let focused = Self.appTarget(FocusTarget.current(ownPID: ownPID))
+        if focused != target {
+            Self.log.debug("Keyboard focus moved to \(focused?.identity.bundleID ?? "no app", privacy: .public)")
+            retarget(to: focused)
+        }
+        return focused
+    }
+
+    /// The app that takes key presses now: the frontmost app, or a background app's panel in front of it.
+    public func keyboardFocusPID() -> pid_t? {
+        FocusTarget.current(ownPID: ownPID)?.processIdentifier
+    }
+
     private func isExcluded(_ app: AppTarget) -> Bool {
         app.identity.pid == ownPID && !includesOwnApp
     }
@@ -221,7 +237,9 @@ public final class FocusTracker {
 
     private func performRead() {
         readScheduled = false
-        guard isRunning, let app = target, !isExcluded(app) else { return }
+        guard isRunning else { return }
+        let previousTarget = target
+        guard followKeyboardFocus() == previousTarget, let app = target, !isExcluded(app) else { return }
         guard !readInFlight else {
             rereadRequested = true
             return
