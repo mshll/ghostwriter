@@ -34,6 +34,7 @@ final class FieldContext {
     var kind: FieldKind = .unknown
     var terminalSource: (any TerminalScreenSource)?
     var terminalReadable: Bool?
+    var canvas: CanvasDocument?
     var style: (caret: Int, value: FieldStyle)?
     var matchedFont: (size: Double, family: String?)?
     let calibration = CaretCalibration()
@@ -119,6 +120,11 @@ struct FieldReader {
         let bundleID = app.identity.bundleID
 
         if AppCatalog.browsers.contains(bundleID), webArea == nil { return rejected(.addressBar) }
+        var canvas: CanvasDocument?
+        if CanvasDocument.isMirror(frameURLs: ancestry.webAreaURLs) {
+            guard role == kAXTextAreaRole, let webArea else { return rejected(.notTextInput) }
+            canvas = CanvasDocument(in: webArea)
+        }
         let identifier = AXDecode.string(attributes[kAXIdentifierAttribute]) ?? ""
         if Self.mailAddressFields.contains(identifier) || ancestry.inSaveOrOpenPanel { return rejected(.excludedField) }
 
@@ -147,6 +153,7 @@ struct FieldReader {
 
         let context = FieldContext(element: element, rule: rule, role: role, verdict: nil)
         context.terminalSource = terminalSource
+        context.canvas = canvas
         context.terminalReadable = terminalReadable
         context.label = label
         context.language = AXDecode.nonEmptyString(attributes[AXName.language])
@@ -208,17 +215,28 @@ struct FieldReader {
             kAXSelectedTextRangeAttribute, kAXNumberOfCharactersAttribute, kAXPositionAttribute, kAXSizeAttribute,
             AXName.markedRange,
         ])
-        let frame = Self.frame(attributes)
+        var frame = Self.frame(attributes)
         let count = AXDecode.int(attributes[kAXNumberOfCharactersAttribute])
 
         var text: ExtractedText?
         if let selection = AXDecode.range(attributes[kAXSelectedTextRangeAttribute]) {
-            text = try TextExtractor.range(element, selection: selection, count: count)
+            text = try TextExtractor.range(
+                element, selection: selection, count: count, indexedByMarkers: context.canvas != nil
+            )
         }
         if text == nil {
             text = try TextExtractor.markers(element)
         }
         guard let text else { return .ineligible(.unreadable) }
+        if context.canvas != nil, CanvasDocument.isPlaceholder(text.before + text.after) {
+            return .ineligible(.notTextInput)
+        }
+        var drawnCaret: CGRect?
+        if let canvas = context.canvas {
+            guard let located = try canvas.locate() else { return .ineligible(.unreadable) }
+            drawnCaret = located.caret
+            frame = located.page
+        }
         diagnostics.textPath = text.path
 
         if let frame, Self.isTooSmall(frame, length: text.totalLength, kind: context.kind, bundleID: app.identity.bundleID) {
@@ -227,14 +245,21 @@ struct FieldReader {
 
         let direction = FieldClassifier.direction(before: text.before, after: text.after)
         var style = try style(context, text: text)
-        let caret = try CaretLocator.caret(
-            element, text: text, frame: frame, style: style, direction: direction, calibration: context.calibration
-        )
+        let caret: CaretLocator.Caret
+        let visibleTextEnd: CGFloat?
+        if let drawnCaret {
+            caret = CaretLocator.Caret(rect: drawnCaret, source: .drawnCaret)
+            visibleTextEnd = nil
+        } else {
+            caret = try CaretLocator.caret(
+                element, text: text, frame: frame, style: style, direction: direction, calibration: context.calibration
+            )
+            visibleTextEnd = try CaretLocator.visibleTextEnd(
+                element, text: text, caret: caret.rect, frame: frame, direction: direction
+            )
+        }
         diagnostics.caretSource = caret.source
-        let visibleTextEnd = try CaretLocator.visibleTextEnd(
-            element, text: text, caret: caret.rect, frame: frame, direction: direction
-        )
-        if style.fontName == nil, let size = style.fontSize {
+        if style.fontName == nil, context.canvas == nil, let size = style.fontSize {
             style.fontName = try matchedFont(context, text: text, size: size, style: style)
         }
 

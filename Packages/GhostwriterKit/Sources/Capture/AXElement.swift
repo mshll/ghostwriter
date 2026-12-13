@@ -150,6 +150,10 @@ enum AXDecode {
         return AXElement(unsafeDowncast(value, to: AXUIElement.self))
     }
 
+    static func elements(_ value: CFTypeRef?) -> [AXElement] {
+        (value as? [AnyObject])?.compactMap { element($0) } ?? []
+    }
+
     static func range(_ value: CFTypeRef?) -> CFRange? {
         var range = CFRange()
         return unpack(value, .cfRange, &range) ? range : nil
