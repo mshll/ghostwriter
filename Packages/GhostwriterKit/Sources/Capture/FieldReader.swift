@@ -122,10 +122,8 @@ struct FieldReader {
         if AppCatalog.browsers.contains(bundleID), webArea == nil { return rejected(.addressBar) }
         var canvas: CanvasDocument?
         if CanvasDocument.isMirror(frameURLs: ancestry.webAreaURLs) {
-            guard role == kAXTextAreaRole, let webArea, let document = try CanvasDocument(in: webArea) else {
-                return rejected(.notTextInput)
-            }
-            canvas = document
+            guard role == kAXTextAreaRole, let webArea else { return rejected(.notTextInput) }
+            canvas = CanvasDocument(in: webArea)
         }
         let identifier = AXDecode.string(attributes[kAXIdentifierAttribute]) ?? ""
         if Self.mailAddressFields.contains(identifier) || ancestry.inSaveOrOpenPanel { return rejected(.excludedField) }
@@ -218,12 +216,6 @@ struct FieldReader {
             AXName.markedRange,
         ])
         var frame = Self.frame(attributes)
-        var drawnCaret: CGRect?
-        if let canvas = context.canvas {
-            guard let caret = try canvas.caret() else { return .ineligible(.unreadable) }
-            drawnCaret = caret
-            frame = try canvas.pageFrame(around: caret)
-        }
         let count = AXDecode.int(attributes[kAXNumberOfCharactersAttribute])
 
         var text: ExtractedText?
@@ -236,6 +228,15 @@ struct FieldReader {
             text = try TextExtractor.markers(element)
         }
         guard let text else { return .ineligible(.unreadable) }
+        if context.canvas != nil, CanvasDocument.isPlaceholder(text.before + text.after) {
+            return .ineligible(.notTextInput)
+        }
+        var drawnCaret: CGRect?
+        if let canvas = context.canvas {
+            guard let located = try canvas.locate() else { return .ineligible(.unreadable) }
+            drawnCaret = located.caret
+            frame = located.page
+        }
         diagnostics.textPath = text.path
 
         if let frame, Self.isTooSmall(frame, length: text.totalLength, kind: context.kind, bundleID: app.identity.bundleID) {
