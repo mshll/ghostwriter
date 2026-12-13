@@ -65,6 +65,11 @@ final class Preferences {
         set { setValue(newValue, \.terminalAgentPrompts) }
     }
 
+    var privateWindowSuggestions: Bool {
+        get { value(\.privateWindowSuggestions, default: true) }
+        set { setValue(newValue, \.privateWindowSuggestions) }
+    }
+
     var completionLength: CompletionLength {
         get { value(\.completionLength, default: .medium) }
         set { setValue(newValue, \.completionLength) }
