@@ -118,6 +118,12 @@ Some apps, often web or Electron apps, do not give their text to Accessibility. 
 </details>
 
 <details>
+<summary><strong>Suggestions do not appear in Google Docs.</strong></summary>
+
+Google Docs draws its pages as an image and gives its text to Accessibility only with braille support on. In the document, open Tools > Accessibility and turn on "Turn on screen reader support" and "Turn on braille support".
+</details>
+
+<details>
 <summary><strong>Accepted text arrives garbled.</strong></summary>
 
 Some apps handle typed text in an unusual way. In Settings > Apps, set "Insert text by" to pasting for that app.
