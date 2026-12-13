@@ -233,8 +233,8 @@ final class CompletionCoordinator {
                   !self.appState.isPaused(bundleID: app.bundleID) else { return false }
             return WindowSourceRules.allowsApp(app.bundleID, rule: self.services.appRules.effectiveRule(for: app.bundleID))
         }
-        recentWindows.allowsPages = { [weak self] app, urls in
-            guard let self else { return false }
+        recentWindows.allowsWindow = { [weak self] app, urls, title in
+            guard let self, !PrivateWindow.isPrivate(bundleID: app.bundleID, appName: app.name, title: title) else { return false }
             return WindowSourceRules.allowsPages(urls, in: app.bundleID) { self.services.appRules.rule(for: $0) }
         }
     }
@@ -2171,7 +2171,15 @@ final class CompletionCoordinator {
 
     // MARK: Rules
 
+    /// A private browser window is never learned from, whatever the app's or the site's rule says.
     private func rule(for snapshot: FieldSnapshot) -> AppRule {
+        let rule = appAndSiteRule(for: snapshot)
+        guard PrivateWindow.isPrivate(bundleID: snapshot.app.bundleID, appName: snapshot.app.name, title: snapshot.windowTitle)
+        else { return rule }
+        return PrivateWindow.rule(rule, suggests: preferences.privateWindowSuggestions)
+    }
+
+    private func appAndSiteRule(for snapshot: FieldSnapshot) -> AppRule {
         let appRule = services.appRules.effectiveRule(for: snapshot.app.bundleID)
         guard let url = snapshot.url, let host = url.host() else { return appRule }
         let key = "domain:" + Self.normalizedHost(host)

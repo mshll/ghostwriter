@@ -19,7 +19,7 @@ enum Diagnostics {
             Accessibility: \(onOff(appState.accessibilityGranted)), Screen Recording: \(onOff(appState.screenRecordingGranted)), \
             Paste from other apps: \(onOff(appState.clipboardAccessAllowed)), macOS inline predictions: \(onOff(appState.macOSPredictionsEnabled))
             Suggestions: \(onOff(preferences.completionsEnabled)) in \(preferences.appScope.title.lowercased()), \
-            terminal agents \(onOff(preferences.terminalAgentPrompts)), length \(preferences.completionLength.title), \
+            terminal agents \(onOff(preferences.terminalAgentPrompts)), private windows \(onOff(preferences.privateWindowSuggestions)), length \(preferences.completionLength.title), \
             inside text \(onOff(preferences.midLineEnabled)), drafts \(onOff(preferences.draftEnabled)), emoji \(onOff(preferences.emojiEnabled))
             Typos: fixes \(onOff(preferences.typoFixesEnabled)), auto-fix \(onOff(preferences.autoFixTypos)), sentence check \(onOff(preferences.sentenceTypoCheck)), \
             proofread \(onOff(preferences.proofreadEnabled)) (tap \(preferences.proofreadsOnTap ? preferences.proofreadTapKey.rawValue : "off"))

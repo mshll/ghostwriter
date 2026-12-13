@@ -12,8 +12,8 @@ public final class RecentWindowTracker {
     public var isEnabled: () -> Bool = { false }
     /// Whether a window of this app may be read: its rules, a pause, Ghostwriter itself.
     public var mayRead: (AppIdentity) -> Bool = { _ in false }
-    /// Whether the pages a window of this app shows may be read: site rules.
-    public var allowsPages: (AppIdentity, [URL]) -> Bool = { _, _ in false }
+    /// Whether a window of this app, with its pages and title, may be read: site rules and private windows.
+    public var allowsWindow: (AppIdentity, [URL], String?) -> Bool = { _, _, _ in false }
 
     private let screen: ScreenContextProvider
     private let logger = Logger.gw("RecentWindow")
@@ -67,7 +67,9 @@ public final class RecentWindowTracker {
         guard let capture = await screen.capture(leftWindow, appName: left.app.name) else {
             return logger.info("Left window: not readable")
         }
-        guard allowsPages(left.app, capture.urls) else { return logger.info("Left window: skipped by site rules") }
+        guard allowsWindow(left.app, capture.urls, capture.title) else {
+            return logger.info("Left window: skipped by site rules or as a private window")
+        }
         logger.info("\(capture.summary, privacy: .public)")
         guard let text = capture.text, isEnabled() else { return }
         stored = RecentWindow(

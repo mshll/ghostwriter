@@ -23,6 +23,7 @@ struct AppsPane: View {
                         .pickerStyle(.menu)
                     }
                     SettingRow(AppsSetting.terminalAgents, isOn: $preferences.terminalAgentPrompts)
+                    SettingRow(AppsSetting.privateWindows, isOn: $preferences.privateWindowSuggestions)
                 }
 
                 if !pausedApps.isEmpty {
@@ -363,12 +364,13 @@ extension AppRule {
 }
 
 enum AppsSetting: SettingKey {
-    case scope, terminalAgents, apps
+    case scope, terminalAgents, privateWindows, apps
 
     var text: SettingText {
         switch self {
         case .scope: SettingText("Show suggestions in", keywords: ["only", "allow", "allowlist", "choose", "all apps"])
         case .terminalAgents: SettingText("Suggest in terminal coding agents", subtitle: "Works in Terminal, iTerm and Orca.", keywords: ["terminal", "cli", "agent", "shell", "command line"])
+        case .privateWindows: SettingText("Suggest in private browser windows", keywords: ["private", "incognito", "inprivate", "guest", "browser"])
         case .apps: SettingText("Apps", keywords: ["per-app", "exclude", "disable", "rules", "paste", "compatibility", "code editor", "paused", "resume"])
         }
     }
