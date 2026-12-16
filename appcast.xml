@@ -3,6 +3,22 @@
     <channel>
         <title>Ghostwriter</title>
         <item>
+            <title>1.5.1</title>
+            <pubDate>Thu, 17 Dec 2026 01:36:40 +0300</pubDate>
+            <sparkle:version>202612162233</sparkle:version>
+            <sparkle:shortVersionString>1.5.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink>https://mshll.github.io/ghostwriter/Ghostwriter-1.5.1.md</sparkle:releaseNotesLink>
+            <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter-1.5.1.dmg" length="18195864" type="application/octet-stream" sparkle:edSignature="Jeb91fZJIBRfOBP6L4hZhefKtSnryc4jau0skzXwKib/aZKHCPxqOT/TgzTwQtY5GAuLKrtKgQFoDFySXuwABw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612162233-202612131949.delta" sparkle:deltaFrom="202612131949" length="799442" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="RYfpwY+XNrBBZ79WOn7O/sCzeme4xvKXuPe8xcox2QJrzrb22V+OW33sVE7PT1o/HffaviKB+M6y2mwfBCJ4Cg=="/>
+                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612162233-202612041742.delta" sparkle:deltaFrom="202612041742" length="933318" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="cdUd1Py5AxZAlmo7y03gsKmrQMu741p30zFLa68RRp8cr4lxWf33hNQjOped1dBXPCX8Bu/tqWBPJn8N6RisAQ=="/>
+                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612162233-202612032026.delta" sparkle:deltaFrom="202612032026" length="1063382" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="fmJFLZ/xo3PSPAgD0VpNPCgW4AaG5zuMPJCQg2SqP/3y2G49c/fPg37UUN7KezAZjfoRZTLijHg8wiw4Aw2QBw=="/>
+                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612162233-202611240149.delta" sparkle:deltaFrom="202611240149" length="1805362" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="8HPS7OnT2kDqLG9lg54RjReWmiIk5s4hqjZUxsFnjDPOg1FJlCYY4gy2D8t93pBGJRgI1dvSZbh1Dd9bHtC3Bw=="/>
+                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612162233-202611172053.delta" sparkle:deltaFrom="202611172053" length="3183346" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Qe6y+uqwGskOWNB7bpYwU69zEJ2M68uNaiccRHwvXZ77RGAL+yUbaZADJZG80SLcw//dr+5gKvv7i7RKTeG6Dg=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.5.0</title>
             <pubDate>Sun, 13 Dec 2026 22:52:55 +0300</pubDate>
             <sparkle:version>202612131949</sparkle:version>
@@ -32,22 +48,6 @@
                 <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612041742-202611172053.delta" sparkle:deltaFrom="202611172053" length="3114334" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="25Pa07LSO7XQz5iXdjv4JIkEl0UR54HNANiUV07NIFHYPHY82rbxtvUepSkrhyW9ySdOZE9R3EOyj/QVAmcwDg=="/>
                 <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612041742-202611151105.delta" sparkle:deltaFrom="202611151105" length="3184194" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="XRKot7kyJ8IPb5nAUJT+igEaVp+Urur7ZQVLf91N1LqnMnvRq1gH1ISKyVPxhUedzn6MO2cABY3frrhupIgmDQ=="/>
                 <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612041742-202611131430.delta" sparkle:deltaFrom="202611131430" length="3216950" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="/WctXcapE9BjyNcglPpJyFS+2k38udkxoLY/i6+j9DhG+HT9XkqNMElnlEnIv4eRBcXyXwvFrZH+G9cPJb/jAQ=="/>
-            </sparkle:deltas>
-        </item>
-        <item>
-            <title>1.4.0</title>
-            <pubDate>Thu, 03 Dec 2026 23:29:59 +0300</pubDate>
-            <sparkle:version>202612032026</sparkle:version>
-            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:releaseNotesLink>https://mshll.github.io/ghostwriter/Ghostwriter-1.4.0.md</sparkle:releaseNotesLink>
-            <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter-1.4.0.dmg" length="18185094" type="application/octet-stream" sparkle:edSignature="W5ZTRzAw6sJw2vNkXSaqufXTa0YDdTDmWyMdM64zFKp1VNls585OFHdXh+1LwB3SXIiQ0OgOahcl+9ltAFy1Bg=="/>
-            <sparkle:deltas>
-                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612032026-202611240149.delta" sparkle:deltaFrom="202611240149" length="1726030" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="Xz+kOFSb3NQ3wi41il4Se019/d+bBE8I9a18FOTQ6pgB2o6Vqi+QtZFkSVEg+E4H1HZUx9NbIk6jUTNA1w+GDQ=="/>
-                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612032026-202611172053.delta" sparkle:deltaFrom="202611172053" length="3108050" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="VZVx94RSEsJZYqqhruwpKY32ApdK9ZfSNjkFDYaJMLdN7EWiCgXrmM92/OP8QfqCJfs4W1EzX17HGZ6lBbnRDw=="/>
-                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612032026-202611151105.delta" sparkle:deltaFrom="202611151105" length="3175802" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="5RPmkxfs/WrzG8lJdV2mTemd03JRS20hUB5EXLsdzPRXR/YXDMfgX7v1cLY9ubwLUVNRjGyhLuhj0T+r48o/AQ=="/>
-                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612032026-202611131430.delta" sparkle:deltaFrom="202611131430" length="3206802" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="ljxtf2GJv/seYdDT/ed87gpeHAa3dG6LbjSfCU77l66myRa/q/S3VvMhIl07mwnnROfH6yHiIj1VrjW0oXPiCw=="/>
-                <enclosure url="https://mshll.github.io/ghostwriter/Ghostwriter202612032026-202611031209.delta" sparkle:deltaFrom="202611031209" length="3533178" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976464" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="pVDE8FPMy9fvrjTH/2rMgiOktHaXvve0IaXRQeSOtu2vWYuKkb3+D3kMrvVNDXN4HRi7xpyBHNDrj4WVsyd3Cw=="/>
             </sparkle:deltas>
         </item>
     </channel>
