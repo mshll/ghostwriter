@@ -9,9 +9,8 @@ public enum BackgroundSampling {
 }
 
 /// Reads the colour behind a field's caret line from a capture of the field's window only, never of the display,
-/// so other apps' windows, notifications and Ghostwriter's own suggestion never show in it. A mid-line suggestion
-/// fills that colour over the rest of the line and redraws that text after the suggestion. Needs Screen Recording
-/// and the screenshots setting.
+/// so other apps' windows, notifications and Ghostwriter's own suggestion never show in it. Used for contrast
+/// and to cover text after the caret. Needs Screen Recording and the screenshots setting.
 @MainActor
 final class BackgroundSampler {
     private static let log = Logger.gw("BackgroundSampler")
@@ -22,18 +21,26 @@ final class BackgroundSampler {
 
     private struct Key: Hashable {
         let field: FieldID
+        let textColor: RGBAColor?
         /// The caret line's top edge: lines can differ, e.g. an editor's current-line highlight.
         let line: Int
     }
 
     private var colors: [Key: (color: RGBAColor, sampledAt: ContinuousClock.Instant)] = [:]
-    private var inFlight: Set<Key> = []
+    private var inFlight: [Key: Task<Void, Never>] = [:]
     private var pausedUntil: ContinuousClock.Instant?
 
-    /// An old sample is still returned while it refreshes: it is closer than the fallback.
+    /// The same field can have a different background when focus returns.
+    func reset() {
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        colors.removeAll()
+    }
+
     func color(for snapshot: FieldSnapshot) -> RGBAColor? {
-        if let exact = colors[Self.key(snapshot)] { return exact.color }
-        return colors.filter { $0.key.field == snapshot.id }.max { $0.value.sampledAt < $1.value.sampledAt }?.value.color
+        guard BackgroundSampling.isAllowed(), let entry = colors[Self.key(snapshot)],
+              ContinuousClock.now - entry.sampledAt < Self.lifetime else { return nil }
+        return entry.color
     }
 
     /// Needs text before the caret: in an empty field the caret line is only estimated and can miss the field.
@@ -42,21 +49,25 @@ final class BackgroundSampler {
         let key = Self.key(snapshot)
         let now = ContinuousClock.now
         if let entry = colors[key], now - entry.sampledAt < Self.lifetime { return }
-        guard !snapshot.textBefore.isEmpty, !inFlight.contains(key), pausedUntil.map({ now >= $0 }) ?? true,
+        guard snapshot.style.backgroundColor == nil, !snapshot.caretIsEstimated, !snapshot.textBefore.isEmpty,
+              inFlight[key] == nil, pausedUntil.map({ now >= $0 }) ?? true,
               BackgroundSampling.isAllowed(), CGPreflightScreenCaptureAccess(), let strip = Self.strip(for: snapshot)
         else { return }
         let pid = snapshot.app.pid
-        inFlight.insert(key)
-        Task {
-            defer { inFlight.remove(key) }
+        inFlight[key] = Task {
+            // After a reset, a new request may already own this key.
+            defer { if !Task.isCancelled { inFlight[key] = nil } }
             do {
                 try await Task.sleep(for: delay)
+                guard !Task.isCancelled, BackgroundSampling.isAllowed() else { return }
                 let color = try await Self.capture(strip, of: pid)
+                guard !Task.isCancelled, BackgroundSampling.isAllowed() else { return }
                 if colors.count >= Self.maxEntries { colors.removeAll() }
                 colors[key] = (color, .now)
                 Self.log.debug("Sampled background \(Int(color.red * 255), privacy: .public),\(Int(color.green * 255), privacy: .public),\(Int(color.blue * 255), privacy: .public) over \(Int(strip.width), privacy: .public)x\(Int(strip.height), privacy: .public) pt")
                 onSample?(key.field)
             } catch {
+                guard !Task.isCancelled else { return }
                 let pause = Self.pause(after: error)
                 pausedUntil = .now + pause
                 Self.log.error("Sampling a field background failed, next try in \(pause.components.seconds, privacy: .public) s: \(error.localizedDescription, privacy: .public)")
@@ -70,7 +81,7 @@ final class BackgroundSampler {
     }
 
     private static func key(_ snapshot: FieldSnapshot) -> Key {
-        Key(field: snapshot.id, line: Int(snapshot.caretRect.minY.rounded()))
+        Key(field: snapshot.id, textColor: snapshot.style.textColor, line: Int(snapshot.caretRect.minY.rounded()))
     }
 
     static func strip(for snapshot: FieldSnapshot) -> CGRect? {
@@ -97,6 +108,7 @@ final class BackgroundSampler {
         configuration.height = max(1, Int((local.height * scale).rounded()))
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
+        try Task.checkCancellation()
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         guard let color = dominantColor(of: image) else { throw SamplingError.unreadable }
         return color
@@ -130,15 +142,20 @@ final class BackgroundSampler {
 
     nonisolated static func dominantColor<Bytes: Collection<UInt8>>(rgba: Bytes) -> RGBAColor? where Bytes.Index == Int {
         var buckets: [Int: (count: Int, red: Int, green: Int, blue: Int)] = [:]
+        var opaque = 0
         var index = rgba.startIndex
         while index + 3 < rgba.endIndex {
+            defer { index += 4 }
+            guard rgba[index + 3] == 255 else { continue }
+            opaque += 1
             let red = Int(rgba[index]), green = Int(rgba[index + 1]), blue = Int(rgba[index + 2])
             let key = (red >> 3) << 10 | (green >> 3) << 5 | blue >> 3
             let entry = buckets[key, default: (0, 0, 0, 0)]
             buckets[key] = (entry.count + 1, entry.red + red, entry.green + green, entry.blue + blue)
-            index += 4
         }
-        guard let top = buckets.values.max(by: { $0.count < $1.count }), top.count > 0 else { return nil }
+        // On a translucent surface only the letters may be opaque.
+        let pixelCount = rgba.count / 4
+        guard opaque > pixelCount / 2, let top = buckets.values.max(by: { $0.count < $1.count }) else { return nil }
         let count = Double(top.count) * 255
         return RGBAColor(red: Double(top.red) / count, green: Double(top.green) / count, blue: Double(top.blue) / count)
     }

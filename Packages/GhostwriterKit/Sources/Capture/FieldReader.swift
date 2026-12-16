@@ -35,6 +35,8 @@ final class FieldContext {
     var terminalSource: (any TerminalScreenSource)?
     var terminalReadable: Bool?
     var canvas: CanvasDocument?
+    var isWeb = false
+    var lineLayout: (height: CGFloat, style: FieldStyle, layout: FieldStyle.LineLayout)?
     var style: (caret: Int, value: FieldStyle)?
     var matchedFont: (size: Double, family: String?)?
     let calibration = CaretCalibration()
@@ -164,6 +166,7 @@ struct FieldReader {
             context.url = AXDecode.url(windowAttributes[kAXDocumentAttribute])
         }
         if let webArea {
+            context.isWeb = true
             let webAttributes = try webArea.values([kAXURLAttribute, AXName.language])
             context.url = AXDecode.url(webAttributes[kAXURLAttribute]) ?? context.url
             context.language = context.language ?? AXDecode.nonEmptyString(webAttributes[AXName.language])
@@ -262,6 +265,9 @@ struct FieldReader {
         if style.fontName == nil, context.canvas == nil, let size = style.fontSize {
             style.fontName = try matchedFont(context, text: text, size: size, style: style)
         }
+        if context.canvas == nil, caret.source != .estimate {
+            style.lineLayout = lineLayout(context, text: text, style: style, height: caret.rect.height)
+        }
 
         var snapshot = FieldSnapshot(
             id: FieldID(pid: app.identity.pid, elementHash: element.cfHash),
@@ -331,6 +337,19 @@ struct FieldReader {
         guard let cached, (0...3).contains(caret - cached.caret), cached.value.fontName != nil || caret == cached.caret
         else { return nil }
         return cached.value
+    }
+
+    /// Only ask for rich text again when the field's font or line height changes.
+    private func lineLayout(
+        _ context: FieldContext, text: ExtractedText, style: FieldStyle, height: CGFloat
+    ) -> FieldStyle.LineLayout {
+        guard let size = style.fontSize else { return .centered }
+        if context.isWeb { return .web }
+        guard height > size, style.fontName != nil else { return .centered }
+        if let cached = context.lineLayout, cached.height == height, cached.style == style { return cached.layout }
+        let layout = (try? CaretLocator.lineLayout(context.element, text: text)) ?? .centered
+        context.lineLayout = (height, style, layout)
+        return layout
     }
 
     /// Chromium reports the font size but not the font. Measured once per focus, and again when the size changes;

@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -178,8 +179,7 @@ enum CaretLocator {
         switch text.location {
         case .range(let selection):
             let caret = selection.location + selection.length
-            let index = caret > 0 ? caret - 1 : 0
-            guard index < text.totalLength, let parameter = AXDecode.rangeValue(CFRange(location: index, length: 1)) else {
+            guard let parameter = styleRange(text, caret: caret) else {
                 return FieldStyle()
             }
             value = try element.parameterized(kAXAttributedStringForRangeParameterizedAttribute, parameter)
@@ -191,16 +191,48 @@ enum CaretLocator {
             value = try element.parameterized(kAXAttributedStringForTextMarkerRangeParameterizedAttribute, range)
         }
         guard let attributed = value as? NSAttributedString, attributed.length > 0 else { return FieldStyle() }
-        let attributes = attributed.attributes(at: attributed.length - 1, effectiveRange: nil)
+        return style(attributed.attributes(at: attributed.length - 1, effectiveRange: nil))
+    }
+
+    private static func styleRange(_ text: ExtractedText, caret: Int) -> AXValue? {
+        let length = (caret > 0 ? text.characterBeforeCaret : text.after.first)?.utf16.count ?? 1
+        let start = caret > 0 ? caret - length : 0
+        guard start >= 0, start + length <= text.totalLength else { return nil }
+        return AXDecode.rangeValue(CFRange(location: start, length: length))
+    }
+
+    static func style(_ attributes: [NSAttributedString.Key: Any]) -> FieldStyle {
         let font = attributes[NSAttributedString.Key(AXName.fontText)] as? [String: Any]
+        func color(_ key: String) -> RGBAColor? {
+            AXDecode.color(attributes[NSAttributedString.Key(key)].map { $0 as AnyObject }).flatMap(rgba)
+        }
         return FieldStyle(
             fontName: font?[AXName.fontName] as? String,
             fontSize: (font?[AXName.fontSize] as? NSNumber)?.doubleValue,
-            textColor: AXDecode.color(attributes[NSAttributedString.Key(AXName.foregroundColorText)].map { $0 as AnyObject })
-                .flatMap(rgba),
+            textColor: color(AXName.foregroundColorText),
+            backgroundColor: color(AXName.backgroundColorText).flatMap { $0.alpha == 1 ? $0 : nil },
             isBold: (font?[AXName.fontBold] as? NSNumber)?.boolValue ?? false,
             isItalic: (font?[AXName.fontItalic] as? NSNumber)?.boolValue ?? false
         )
+    }
+
+    /// TextKit omits paragraph spacing from AXAttributedStringForRange but includes it in the same character's RTF.
+    static func lineLayout(_ element: AXElement, text: ExtractedText) throws(AXFailure) -> FieldStyle.LineLayout {
+        guard case .range(let selection) = text.location,
+              let range = styleRange(text, caret: selection.location + selection.length),
+              let data = try element.parameterized(kAXRTFForRangeParameterizedAttribute, range) as? Data
+        else { return .centered }
+        return lineLayout(rtf: data)
+    }
+
+    static func lineLayout(rtf: Data) -> FieldStyle.LineLayout {
+        guard let string = NSAttributedString(rtf: rtf, documentAttributes: nil), string.length > 0,
+              let paragraph = string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        else { return .centered }
+        let offset = (string.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+        guard paragraph.lineSpacing > 0 || paragraph.minimumLineHeight > 0 || paragraph.lineHeightMultiple > 0 || offset != 0
+        else { return .centered }
+        return .textKit(spacingBelow: paragraph.lineSpacing + offset)
     }
 
     private static func collapsedMarkerCaret(

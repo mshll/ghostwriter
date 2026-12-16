@@ -39,6 +39,10 @@ public final class GhostOverlay {
         backgrounds.sample(snapshot, after: .milliseconds(400))
     }
 
+    public func resetBackground() {
+        backgrounds.reset()
+    }
+
     public var isVisible: Bool { ghostPanel?.isVisible ?? false }
 
     public var isEmojiStripVisible: Bool { emojiPanel?.isVisible ?? false }
@@ -54,13 +58,19 @@ public final class GhostOverlay {
             hide()
             return false
         }
+        let inline = GhostLayout.drawsAtCaret(snapshot)
+        var snapshot = snapshot
+        if inline, snapshot.style.backgroundColor == nil {
+            backgrounds.sample(snapshot)
+            snapshot.style.backgroundColor = backgrounds.color(for: snapshot)
+        }
         let font = fonts.font(for: snapshot.style, caretHeight: caret.height)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font.font,
             .foregroundColor: Self.ghostColor(snapshot.style, appearance: appearance),
         ]
         let placed: (NSAttributedString, GhostPlacement)? =
-            if !GhostLayout.drawsAtCaret(snapshot) {
+            if !inline {
                 besideFieldText(text, snapshot: snapshot, font: font)
             } else if multiline || GhostLayout.runsPastLineEnd(text, snapshot: snapshot, screen: screen, font: font.font) {
                 multilineText(text, snapshot: snapshot, screen: screen, font: font, attributes: attributes, hint: hint)
@@ -342,17 +352,16 @@ public final class GhostOverlay {
     }
 
     private func background(for snapshot: FieldSnapshot) -> NSColor {
-        backgrounds.sample(snapshot)
-        return backgrounds.color(for: snapshot).map(Self.nsColor)
+        snapshot.style.backgroundColor.map(Self.nsColor)
             ?? Self.unsampledBackground(for: snapshot.style, appBackground: Self.fallbackBackground)
     }
 
     /// This app's appearance can differ from the field's, such as a light page under a dark system appearance:
     /// the field's text colour then tells which side its background is on.
     static func unsampledBackground(for style: FieldStyle, appBackground: NSColor) -> NSColor {
-        guard let text = style.textColor else { return appBackground }
-        let textIsLight = luminance(nsColor(text)) > 0.5
-        guard textIsLight == (luminance(appBackground) > 0.5) else { return appBackground }
+        guard let text = style.textColor, text.alpha > 0 else { return appBackground }
+        let textIsLight = prefersBlack(nsColor(text))
+        guard textIsLight == prefersBlack(appBackground) else { return appBackground }
         let white: CGFloat = textIsLight ? 0.12 : 1
         return NSColor(srgbRed: white, green: white, blue: white, alpha: 1)
     }
@@ -367,13 +376,52 @@ public final class GhostOverlay {
     }
 
     static func hostTextColor(_ style: FieldStyle, background: NSColor) -> NSColor {
-        if let color = style.textColor { return nsColor(color) }
-        return NSColor(white: luminance(background) > 0.5 ? 0 : 1, alpha: 1)
+        if let color = style.textColor, color.alpha > 0 {
+            let ink = nsColor(color)
+            let a = luminance(ink) + 0.05
+            let b = luminance(background) + 0.05
+            if max(a, b) / min(a, b) >= 4.5 { return ink }
+        }
+        return NSColor(white: prefersBlack(background) ? 0 : 1, alpha: 1)
+    }
+
+    private static func prefersBlack(_ background: NSColor) -> Bool {
+        let light = luminance(background) + 0.05
+        return light / 0.05 > 1.05 / light
     }
 
     private static func luminance(_ color: NSColor) -> CGFloat {
         let rgb = color.usingColorSpace(.sRGB) ?? color
-        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+        return luminance(rgb.redComponent, rgb.greenComponent, rgb.blueComponent)
+    }
+
+    private static func luminance(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> CGFloat {
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    /// Test the colour the user sees after blending. Keep the requested opacity whenever it gives 3:1 contrast.
+    private static func readableOpacity(_ opacity: CGFloat, ink: NSColor, background: NSColor) -> CGFloat {
+        guard let rgb = ink.usingColorSpace(.sRGB) else { return opacity }
+        let base = luminance(background) + 0.05
+        func readable(_ alpha: CGFloat) -> Bool {
+            let blended = luminance(
+                background.redComponent * (1 - alpha) + rgb.redComponent * alpha,
+                background.greenComponent * (1 - alpha) + rgb.greenComponent * alpha,
+                background.blueComponent * (1 - alpha) + rgb.blueComponent * alpha
+            ) + 0.05
+            return max(base, blended) >= 3 * min(base, blended)
+        }
+        if readable(opacity) { return opacity }
+        var low = opacity
+        var high: CGFloat = 1
+        while high - low > 1 / 255 {
+            let mid = (low + high) / 2
+            if readable(mid) { high = mid } else { low = mid }
+        }
+        return high
     }
 
     private func multilineText(
@@ -484,15 +532,23 @@ public final class GhostOverlay {
     }
 
     static func ghostColor(_ style: FieldStyle, appearance: OverlayAppearance) -> NSColor {
-        guard appearance.useFieldColor, let color = style.textColor else {
-            return NSColor.textColor.withAlphaComponent(appearance.opacity)
+        let opacity = appearance.opacity
+        if let background = style.backgroundColor.map(nsColor) {
+            let ink = hostTextColor(appearance.useFieldColor ? style : FieldStyle(), background: background)
+            return ink.withAlphaComponent(readableOpacity(opacity, ink: ink, background: background))
         }
-        return NSColor(
-            srgbRed: color.red,
-            green: color.green,
-            blue: color.blue,
-            alpha: color.alpha * appearance.opacity
-        )
+        let color = appearance.useFieldColor ? style.textColor.flatMap { $0.alpha > 0 ? $0 : nil } : nil
+        guard let color else {
+            // With neither colour available, transparency pulls grey towards an unknown background.
+            return NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        }
+        if color.red != color.green || color.green != color.blue {
+            return nsColor(color).withAlphaComponent(color.alpha * opacity)
+        }
+        // Neutral text can reflect the system theme instead of the field.
+        // Half-grey needs twice the opacity to give the same change on both black and white.
+        let gray = color.red > 0.5 ? max(0.5, opacity) : min(0.5, 1 - opacity)
+        return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: min(1, opacity * 2))
     }
 
     private func reveal(_ panel: NSPanel, fading view: NSView, duration: CFTimeInterval = GhostOverlay.fadeInDuration) {

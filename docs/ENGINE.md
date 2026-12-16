@@ -86,7 +86,11 @@ When the text before the caret is longer than its budget (350 tokens), its start
 
 ### 5. Display and accept
 
-`Overlay` draws the suggestion in a transparent panel at the caret, in the field's font, with right-to-left support. In the middle of a line it samples the field's background so the ghost text covers the text after the caret cleanly. When the app does not tell where the caret is and the field holds text, the suggestion, the emoji strip, notices and selection actions show just below the field (or above it, at the bottom of the screen), so they never cover what you wrote.
+`Overlay` draws the suggestion in a transparent panel at the caret, in the field's font, with right-to-left support. Web fields use the font's ascent and descent to place the baseline. In native fields, Accessibility can provide the paragraph formatting of one character, so Ghostwriter can tell how much space sits below the line. When the app does not tell where the caret is and the field holds text, the suggestion, the emoji strip, notices and selection actions show just below the field (or above it, at the bottom of the screen), so they never cover what you wrote.
+
+The suggestion and its key hint use the field's text colour if it contrasts with the background. Ghostwriter reads the background from Accessibility. If it is missing and screenshots are enabled with Screen Recording permission, Ghostwriter samples a strip of the field's window along the caret line. It uses the same colour to cover text after the caret. When you leave the field or switch apps, Ghostwriter cancels pending samples and clears the saved colours.
+
+On a known background, Ghostwriter increases the suggestion opacity if needed for 3:1 contrast after blending. This leaves the saved setting unchanged. When neither colour is available, it uses a fixed mid-grey that works on both light and dark backgrounds.
 
 `Input` watches the accept keys. Tab and the key above Tab act only while a suggestion shows. `TextInserter` types the accepted text with key events, or pastes it in apps that need that. Every event that Ghostwriter posts carries the `EventMarker` tag, and Ghostwriter ignores events with that tag, so it never reacts to its own typing.
 

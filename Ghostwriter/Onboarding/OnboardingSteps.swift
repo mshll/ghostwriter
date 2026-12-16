@@ -365,8 +365,8 @@ struct ContextStep: View {
                     Toggle("", isOn: $preferences.screenContextEnabled).labelsHidden().toggleStyle(.switch)
                 }
                 OnboardingDivider()
-                OnboardingRow(title: "Read text from screenshots",
-                              detail: "For apps that hide their text. Needs Screen Recording.") {
+                OnboardingRow(title: "Use screenshots when needed",
+                              detail: "For text and colors that Accessibility can\u{2019}t read. Needs Screen Recording.") {
                     Toggle("", isOn: Binding(
                         get: { preferences.ocrEnabled },
                         set: { isOn in
