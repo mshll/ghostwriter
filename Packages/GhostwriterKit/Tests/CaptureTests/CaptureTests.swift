@@ -120,6 +120,14 @@ import Testing
     @Test func promptInputOfAnyHeightIsLargeEnough() {
         #expect(!FieldReader.isTooSmall(chatInput, length: 0, kind: .aiPrompt, bundleID: "com.microsoft.VSCode"))
     }
+
+    @Test(arguments: ["com.openai.chat", "com.openai.codex"])
+    func chatGPTComposerIsAPrompt(bundleID: String) {
+        #expect(FieldClassifier.kind(.init(
+            bundleID: bundleID, role: kAXTextAreaRole, label: "Ask ChatGPT", isWeb: true, isTerminal: false,
+            isCodeEditor: false, isAgentComposer: false
+        )) == .aiPrompt)
+    }
 }
 
 @Suite struct PageSchemeTests {

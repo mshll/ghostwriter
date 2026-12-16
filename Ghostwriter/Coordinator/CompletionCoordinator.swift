@@ -151,6 +151,7 @@ final class CompletionCoordinator {
     }
 
     func stop() {
+        overlay.resetBackground()
         recorder.finish()
         hideAll()
         cancelGeneration()
@@ -260,6 +261,7 @@ final class CompletionCoordinator {
 
     /// The field keeps its focus while another app is in front, but keys pressed now go to that app.
     private func fieldAppLeft() {
+        overlay.resetBackground()
         clearPendingUndo()
         endDeleting()
         hideAll()
@@ -328,6 +330,7 @@ final class CompletionCoordinator {
     }
 
     private func leaveField() {
+        overlay.resetBackground()
         recorder.finish()
         autoSelectionTask?.cancel()
         typoCheck?.cancel()

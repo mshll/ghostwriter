@@ -5,6 +5,7 @@ struct GhostFont {
     let font: NSFont
     let baselineOffset: CGFloat
     let lineHeight: CGFloat
+    var lineLayout: FieldStyle.LineLayout = .centered
 }
 
 @MainActor
@@ -14,6 +15,7 @@ final class FontCache {
         let size: CGFloat
         let isBold: Bool
         let isItalic: Bool
+        let lineLayout: FieldStyle.LineLayout
     }
 
     private static let maxEntries = 64
@@ -25,14 +27,16 @@ final class FontCache {
             name: style.fontName,
             size: Self.size(for: style, caretHeight: caretHeight),
             isBold: style.isBold,
-            isItalic: style.isItalic
+            isItalic: style.isItalic,
+            lineLayout: style.lineLayout
         )
         if let cached = fonts[key] { return cached }
         let font = Self.withTraits(Self.resolve(name: key.name, size: key.size), bold: key.isBold, italic: key.isItalic)
         let ghost = GhostFont(
             font: font,
             baselineOffset: layoutManager.defaultBaselineOffset(for: font),
-            lineHeight: layoutManager.defaultLineHeight(for: font)
+            lineHeight: layoutManager.defaultLineHeight(for: font),
+            lineLayout: key.lineLayout
         )
         if fonts.count >= Self.maxEntries { fonts.removeAll() }
         fonts[key] = ghost
@@ -85,10 +89,31 @@ struct GhostBackdrop: Equatable {
 enum GhostLayout {
     static let unbounded: CGFloat = 100_000
 
-    /// Assumes the glyphs are vertically centred in the caret rect, which holds for TextKit and CSS line boxes.
     static func baseline(caret: CGRect, font: GhostFont) -> CGFloat {
         guard caret.height > 0 else { return caret.minY + font.baselineOffset }
-        return caret.midY - font.lineHeight / 2 + font.baselineOffset
+        switch font.lineLayout {
+        case .centered:
+            return caret.midY - font.lineHeight / 2 + font.baselineOffset
+        case .textKit(let spacingBelow):
+            // TextKit puts extra line height above the baseline and interline spacing below it.
+            // The last line can omit that spacing.
+            let extra = max(0, caret.height - font.lineHeight)
+            return caret.minY + font.baselineOffset + extra - min(max(0, spacingBelow), extra)
+        case .web:
+            // WebKit and Blink add 15% to the ascent of these three legacy Mac families.
+            let face = font.font
+            var ascent = face.ascender
+            let descent = -face.descender
+            if let family = face.familyName, ["Helvetica", "Times", "Courier"].contains(family) {
+                ascent += ((ascent + descent) * 0.15).rounded()
+            }
+            let baseline = caret.midY + (ascent - descent) / 2
+            // Chromium rounds system-font text markers to whole CSS pixels, including the baseline.
+            if face.fontName.hasPrefix("."), caret.minY.rounded() == caret.minY, caret.height.rounded() == caret.height {
+                return baseline.rounded()
+            }
+            return baseline
+        }
     }
 
     static func horizontalRange(

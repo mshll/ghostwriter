@@ -112,6 +112,13 @@ import Testing
         #expect(light.whiteComponent == 0 && light.alphaComponent == 1)
     }
 
+    @Test func darkFieldRejectsBlackTextReportedByTheApp() throws {
+        let style = FieldStyle(textColor: RGBAColor(red: 0, green: 0, blue: 0))
+        let dark = NSColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 1)
+        let ink = try #require(GhostOverlay.hostTextColor(style, background: dark).usingColorSpace(.sRGB))
+        #expect(ink.redComponent > 0.9)
+    }
+
     @Test func unsampledCoverContrastsWithTheFieldTextColor() {
         let darkApp = NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1)
         let lightApp = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
@@ -130,7 +137,49 @@ import Testing
         appearance.opacity = opacity
         let red = FieldStyle(textColor: RGBAColor(red: 1, green: 0, blue: 0, alpha: 0.8))
         #expect(abs(GhostOverlay.ghostColor(red, appearance: appearance).alphaComponent - 0.8 * opacity) < 0.001)
-        #expect(abs(GhostOverlay.ghostColor(FieldStyle(), appearance: appearance).alphaComponent - opacity) < 0.001)
+        let field = FieldStyle(backgroundColor: RGBAColor(red: 0, green: 0, blue: 0))
+        let alpha = GhostOverlay.ghostColor(field, appearance: appearance).alphaComponent
+        #expect(abs(alpha - max(opacity, 90.0 / 255)) < 1.0 / 255)
+    }
+
+    @Test(arguments: [false, true])
+    func suggestionAndHintContrastWithTheField(dark: Bool) throws {
+        let level = dark ? 0.15 : 0.95
+        let background = RGBAColor(red: level, green: level, blue: level)
+        var line = snapshot(caret: CGRect(x: 160, y: 104, width: 1, height: 16), field: CGRect(x: 100, y: 100, width: 400, height: 80))
+        let overlay = GhostOverlay()
+        defer { overlay.hide() }
+        for text in [nil, background, RGBAColor(red: 1 - level, green: 1 - level, blue: 1 - level, alpha: 0.1)] {
+            line.style = FieldStyle(textColor: text, backgroundColor: background)
+            for multiline in [false, true] {
+                #expect(overlay.show(" world", for: line, multiline: multiline, hint: "tab"))
+                let ink = try #require(overlay.ghostView.hint?.color.usingColorSpace(.sRGB))
+                #expect(dark ? ink.redComponent > 0.8 : ink.redComponent < 0.2)
+                #expect(abs(ink.alphaComponent - overlay.appearance.opacity) < 0.001)
+            }
+        }
+    }
+
+    @Test func darkComposerKeepsLowOpacitySuggestionsReadable() throws {
+        var appearance = OverlayAppearance()
+        appearance.opacity = 0.26
+        let gray = 54.0 / 255
+        let field = FieldStyle(backgroundColor: RGBAColor(red: gray, green: gray, blue: gray))
+        let ink = try #require(GhostOverlay.ghostColor(field, appearance: appearance).usingColorSpace(.sRGB))
+        let rendered = gray + (ink.redComponent - gray) * ink.alphaComponent
+        // The first 8-bit grey with 3:1 contrast on the ChatGPT composer.
+        #expect((rendered * 255).rounded() == 127)
+        let unsampled = GhostOverlay.ghostColor(FieldStyle(), appearance: appearance)
+        #expect(unsampled.redComponent == 0.5 && unsampled.alphaComponent == 1)
+    }
+
+    @Test func unknownThemeStaysVisibleOnBlackAndWhite() {
+        let appearance = OverlayAppearance()
+        for color in [RGBAColor(red: 0, green: 0, blue: 0), RGBAColor(red: 1, green: 1, blue: 1)] {
+            let ink = GhostOverlay.ghostColor(FieldStyle(textColor: color), appearance: appearance)
+            #expect(abs(ink.redComponent * ink.alphaComponent - appearance.opacity) < 0.001)
+            #expect(abs((1 - ink.redComponent) * ink.alphaComponent - appearance.opacity) < 0.001)
+        }
     }
 }
 
@@ -146,6 +195,11 @@ import Testing
 
     @Test func dominantColorOfNothingIsNil() {
         #expect(BackgroundSampler.dominantColor(rgba: [UInt8]()) == nil)
+    }
+
+    @Test func opaqueLettersOnGlassAreNotTheBackground() {
+        let pixels: [UInt8] = [20, 20, 20, 180, 20, 20, 20, 180, 255, 255, 255, 255]
+        #expect(BackgroundSampler.dominantColor(rgba: pixels) == nil)
     }
 
     @Test @MainActor func restOfLineOnlyMidLine() {
@@ -215,6 +269,56 @@ import Testing
     private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
     private let field = CGRect(x: 100, y: 40, width: 300, height: 30)
     private let tallField = CGRect(x: 100, y: 40, width: 300, height: 200)
+
+    @Test func webCharacterBoundsExcludeParagraphLeading() {
+        // WebKit range height and baseline measured with a zero-height inline block at 16px.
+        for (family, height, baseline) in [("Arial", 17.875, 14.48438), ("Helvetica", 18.0, 14.3125)] {
+            var style = FieldStyle(fontName: family, fontSize: 16)
+            style.lineLayout = .web
+            let font = FontCache().font(for: style, caretHeight: height)
+            let caret = CGRect(x: 150, y: 60, width: 1, height: height)
+            #expect(abs(GhostLayout.baseline(caret: caret, font: font) - caret.minY - baseline) < 0.05)
+        }
+    }
+
+    @Test func chatGPTTextMarkerMatchesAcceptedText() {
+        var style = FieldStyle(fontSize: 14)
+        style.lineLayout = .web
+        let font = FontCache().font(for: style, caretHeight: 16)
+        let caret = CGRect(x: 867, y: 499, width: 1, height: 16)
+        #expect(GhostLayout.baseline(caret: caret, font: font) == 512)
+    }
+
+    @Test(arguments: [false, true])
+    func suggestionFollowsTheTextKitBaseline(extraSpaceBelow: Bool) throws {
+        var style = FieldStyle(fontSize: 16)
+        style.lineLayout = .textKit(spacingBelow: extraSpaceBelow ? 4 : 0)
+        let font = FontCache().font(for: style, caretHeight: 22)
+        let paragraph = NSMutableParagraphStyle()
+        if extraSpaceBelow {
+            paragraph.lineSpacing = 4
+        } else {
+            paragraph.minimumLineHeight = font.lineHeight + 4
+        }
+        let storage = NSTextStorage(string: "Hello world\nNext", attributes: [.font: font.font, .paragraphStyle: paragraph])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: tallField.size)
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let caret = CGRect(x: 160, y: 60, width: 1, height: line.height)
+        let expected = caret.minY + layout.location(forGlyphAt: 0).y
+        let single = try #require(GhostLayout.singleLine(
+            caret: caret, field: tallField, screen: screen, direction: .leftToRight, font: font
+        ))
+        let wrapped = try #require(GhostLayout.multiline(
+            caret: caret, range: 100...400, screen: screen, font: font, textHeight: 60
+        ))
+        for placement in [single, wrapped] {
+            #expect(placement.frame.minY + placement.textRect.minY + font.baselineOffset == expected)
+        }
+    }
 
     @Test func fieldWeightAndSlantApply() {
         let style = FieldStyle(fontSize: 16, isBold: true, isItalic: true)

@@ -31,9 +31,17 @@ public struct RGBAColor: Sendable, Hashable, Codable {
 }
 
 public struct FieldStyle: Sendable, Hashable {
+    public enum LineLayout: Sendable, Hashable {
+        case centered
+        case web
+        case textKit(spacingBelow: Double)
+    }
+
     public var fontName: String?
     public var fontSize: Double?
     public var textColor: RGBAColor?
+    public var backgroundColor: RGBAColor?
+    public var lineLayout: LineLayout = .centered
     /// Set when the app reports the weight or slant apart from the font name.
     public var isBold: Bool
     public var isItalic: Bool
@@ -42,12 +50,14 @@ public struct FieldStyle: Sendable, Hashable {
         fontName: String? = nil,
         fontSize: Double? = nil,
         textColor: RGBAColor? = nil,
+        backgroundColor: RGBAColor? = nil,
         isBold: Bool = false,
         isItalic: Bool = false
     ) {
         self.fontName = fontName
         self.fontSize = fontSize
         self.textColor = textColor
+        self.backgroundColor = backgroundColor
         self.isBold = isBold
         self.isItalic = isItalic
     }

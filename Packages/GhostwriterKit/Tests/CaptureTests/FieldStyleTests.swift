@@ -1,9 +1,36 @@
+import AppKit
 import CoreGraphics
 import GWCore
 import Testing
 @testable import Capture
 
 @Suite struct FieldStyleTests {
+    @Test func onlyOpaqueBackgroundsDescribeTheField() throws {
+        let key = NSAttributedString.Key("AXBackgroundColor")
+        let style = CaretLocator.style([key: CGColor(srgbRed: 0.1, green: 0.2, blue: 0.3, alpha: 1)])
+        let color = try #require(style.backgroundColor)
+        #expect(abs(color.green - 0.2) < 0.001)
+        #expect(style.textColor == nil)
+        #expect(CaretLocator.style([key: CGColor(gray: 0, alpha: 0)]).backgroundColor == nil)
+        #expect(CaretLocator.style([key: CGColor(gray: 0, alpha: 0.5)]).backgroundColor == nil)
+    }
+
+    @MainActor @Test func nativeParagraphMetricsSurviveAccessibility() throws {
+        let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+        let paragraph = NSMutableParagraphStyle()
+        let range = NSRange(location: 0, length: 1)
+        func read() throws -> FieldStyle.LineLayout {
+            view.textStorage?.setAttributedString(NSAttributedString(string: "Hello", attributes: [.paragraphStyle: paragraph.copy()]))
+            let data = try #require(view.accessibilityRTF(for: range))
+            return CaretLocator.lineLayout(rtf: data)
+        }
+        #expect(try read() == .centered)
+        paragraph.minimumLineHeight = 22
+        #expect(try read() == .textKit(spacingBelow: 0))
+        paragraph.lineSpacing = 4
+        #expect(try read() == .textKit(spacingBelow: 4))
+    }
+
     @Test func styleIsReadAgainAfterAFewTypedCharacters() {
         let menlo = FieldStyle(fontName: "Menlo-Regular", fontSize: 12)
         let cached = (caret: 10, value: menlo)

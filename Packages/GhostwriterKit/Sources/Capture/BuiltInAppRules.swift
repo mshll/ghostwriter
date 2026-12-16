@@ -184,7 +184,7 @@ enum AppCatalog {
     ]
 
     static let aiApps: Set<String> = [
-        "com.openai.chat", "com.anthropic.claudefordesktop", "com.google.GeminiMacOS", "ai.perplexity.mac",
+        "com.openai.chat", "com.openai.codex", "com.anthropic.claudefordesktop", "com.google.GeminiMacOS", "ai.perplexity.mac",
     ]
 
     static let googleHosts = [
