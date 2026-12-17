@@ -10,20 +10,6 @@ public enum ClipboardReader {
         "de.petermaurer.TransientPasteboardType", "com.agilebits.onepassword", "net.antelle.keeweb",
         "Pasteboard generator type",
     ]
-    /// Keep in step with the password managers that Capture turns completions off for.
-    static let passwordManagers: Set<String> = [
-        "com.1password.1password", "com.agilebits.onepassword", "com.agilebits.onepassword7",
-        "com.agilebits.onepassword-osx", "com.apple.Passwords", "com.apple.keychainaccess",
-        "com.lastpass.lastpassmacdesktop", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal",
-        "com.dashlane.Dashlane", "com.bitwarden.desktop", "com.callpod.keepermac.lite",
-        "com.keepersecurity.passwordmanager", "com.sibersystems.RoboFormMac", "com.roboform.mac", "com.nordsec.nordpass",
-        "in.sinew.Enpass-Desktop", "com.ascendo.DataVaultMac", "me.proton.pass.electron", "com.mseven.msecuremac",
-        "com.symantec.NortonPasswordManager.combined", "org.keepassx.keepassx", "org.keepassxc.keepassxc",
-        "net.antelle.keeweb", "com.markmcguill.strongbox.mac", "com.selznick.PasswordWallet",
-        "com.outercorner.Secrets", "com.outercorner.Secrets-setapp", "com.outercorner.osx.Secrets",
-        "com.outercorner.Secrets-safari",
-    ]
-
     private static var lastChangeCount: Int?
     private static var lastChangeDate: Date?
     private static var lastChangeFromPasswordManager = false
@@ -105,7 +91,7 @@ public enum ClipboardReader {
         guard count != lastChangeCount else { return }
         lastChangeCount = count
         lastChangeDate = Date()
-        lastChangeFromPasswordManager = !sources.isDisjoint(with: passwordManagers)
+        lastChangeFromPasswordManager = !sources.isDisjoint(with: PasswordManagers.bundleIDs)
     }
 
     private static func frontmostBundleID() -> String? {

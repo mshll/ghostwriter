@@ -6,7 +6,7 @@ import GWCore
 public enum WindowSourceRules {
     /// `rule` is the app's effective rule, with the built-in rule and the app scope applied.
     public static func allowsApp(_ bundleID: String, rule: AppRule) -> Bool {
-        if AppCatalog.passwordManagers.contains(bundleID) || AppCatalog.terminals.contains(bundleID) { return false }
+        if PasswordManagers.bundleIDs.contains(bundleID) || AppCatalog.terminals.contains(bundleID) { return false }
         let isEditor = AppCatalog.isCodeEditor(bundleID) || AppCatalog.vsCodeForks.contains(bundleID)
         if isEditor, rule.codeEditorCompletions != true { return false }
         return rule.completionsEnabled != false && rule.screenContextEnabled != false

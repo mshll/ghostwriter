@@ -33,7 +33,7 @@ public enum BuiltInAppRules {
                 rules[id] = (rules[id] ?? AppRule(bundleID: id)).merged(with: make(id))
             }
         }
-        add(AppCatalog.passwordManagers) { AppRule(bundleID: $0, completionsEnabled: false, recordWriting: false) }
+        add(PasswordManagers.bundleIDs) { AppRule(bundleID: $0, completionsEnabled: false, recordWriting: false) }
         add(AppCatalog.completionsOff) { AppRule(bundleID: $0, completionsEnabled: false) }
         add(AppCatalog.launchers) { AppRule(bundleID: $0, recordWriting: false, tabAcceptEnabled: false) }
         add(AppCatalog.codeEditors) { AppRule(bundleID: $0, codeEditorCompletions: false) }
@@ -118,17 +118,6 @@ enum AppCatalog {
     static func isCodeEditor(_ bundleID: String) -> Bool {
         codeEditors.contains(bundleID) || bundleID.hasPrefix("com.jetbrains.") || bundleID.hasPrefix("dev.zed.")
     }
-
-    static let passwordManagers: Set<String> = [
-        "com.1password.1password", "com.agilebits.onepassword", "com.agilebits.onepassword7", "com.apple.Passwords",
-        "com.lastpass.lastpassmacdesktop", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal",
-        "com.dashlane.Dashlane", "com.bitwarden.desktop", "com.callpod.keepermac.lite",
-        "com.keepersecurity.passwordmanager", "com.sibersystems.RoboFormMac", "com.nordsec.nordpass",
-        "in.sinew.Enpass-Desktop", "com.ascendo.DataVaultMac", "me.proton.pass.electron", "com.mseven.msecuremac",
-        "com.symantec.NortonPasswordManager.combined", "org.keepassx.keepassx", "org.keepassxc.keepassxc",
-        "com.selznick.PasswordWallet", "com.outercorner.Secrets", "com.outercorner.Secrets-setapp",
-        "com.outercorner.osx.Secrets", "com.outercorner.Secrets-safari",
-    ]
 
     static let completionsOff: Set<String> = [
         "com.apple.finder", "com.apple.iCal", "com.microsoft.Excel", "com.apple.Preview", "pl.maketheweb.cleanshotx",

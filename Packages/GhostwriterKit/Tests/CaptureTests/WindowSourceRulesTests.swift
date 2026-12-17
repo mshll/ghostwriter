@@ -15,6 +15,16 @@ import Testing
         #expect(!WindowSourceRules.allowsApp("com.apple.Terminal", rule: AppRule(bundleID: "com.apple.Terminal")))
     }
 
+    @Test(arguments: ["com.agilebits.onepassword-osx", "com.apple.keychainaccess", "com.roboform.mac",
+                      "net.antelle.keeweb", "com.markmcguill.strongbox.mac"])
+    func excludesRecognisedPasswordManagers(_ bundleID: String) throws {
+        let rule = try #require(BuiltInAppRules.rule(for: bundleID))
+        #expect(rule.completionsEnabled == false)
+        #expect(rule.recordWriting == false)
+        let turnedOn = AppRule(bundleID: bundleID, completionsEnabled: true, screenContextEnabled: true)
+        #expect(!WindowSourceRules.allowsApp(bundleID, rule: turnedOn))
+    }
+
     @Test func skipsExcludedAppsAndAppsWithWindowTextOff() {
         #expect(!WindowSourceRules.allowsApp("com.example.chat", rule: AppRule(bundleID: "com.example.chat", completionsEnabled: false)))
         #expect(!WindowSourceRules.allowsApp("com.example.chat", rule: AppRule(bundleID: "com.example.chat", screenContextEnabled: false)))
