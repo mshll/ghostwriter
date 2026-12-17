@@ -170,7 +170,7 @@ actor CaptureWorker {
     }
 
     private static func isExcluded(_ app: AppTarget, rule: AppRule) -> Bool {
-        AppCatalog.passwordManagers.contains(app.identity.bundleID) || rule.completionsEnabled == false
+        PasswordManagers.bundleIDs.contains(app.identity.bundleID) || rule.completionsEnabled == false
     }
 
     /// No terminal source reads the web tree, so terminals get none of the flag writes.
