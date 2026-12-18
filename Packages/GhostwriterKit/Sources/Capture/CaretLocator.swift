@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CoreText
 import Foundation
 import GWCore
 
@@ -214,6 +215,38 @@ enum CaretLocator {
             isBold: (font?[AXName.fontBold] as? NSNumber)?.boolValue ?? false,
             isItalic: (font?[AXName.fontItalic] as? NSNumber)?.boolValue ?? false
         )
+    }
+
+    static func zoom(
+        _ element: AXElement, text: ExtractedText, caret: CGRect, name: String, size: Double
+    ) throws(AXFailure) -> Double? {
+        guard case .range(let selection) = text.location, selection.length == 0 else { return nil }
+        let tail = text.before.reversed().prefix(FontMatcher.minSample).prefix { !$0.isNewline && $0 != "\t" }
+        let length = tail.reduce(0) { $0 + $1.utf16.count }
+        guard tail.count > 1, length <= selection.location,
+              let range = AXDecode.rangeValue(CFRange(location: selection.location - length, length: length)),
+              let run = try element.parameterized(kAXAttributedStringForRangeParameterizedAttribute, range) as? NSAttributedString,
+              run.length == length,
+              let box = AXDecode.rect(try element.parameterized(kAXBoundsForRangeParameterizedAttribute, range))
+        else { return nil }
+        return zoom(run: run, box: box, caret: caret, name: name, size: size)
+    }
+
+    static func zoom(run: NSAttributedString, box: CGRect, caret: CGRect, name: String, size: Double) -> Double? {
+        guard run.length > 0, box.height == caret.height, onSameLine(box, caret), box.width > 0,
+              !run.string.contains(where: { $0.isNewline || $0 == "\t" }) else { return nil }
+        var range = NSRange()
+        let attributes = run.attributes(at: 0, effectiveRange: &range)
+        let reported = style(attributes)
+        guard range.length == run.length, reported.fontName == name, reported.fontSize == size else { return nil }
+        let font = CTFontCreateWithName(name as CFString, size, nil)
+        guard CTFontCopyPostScriptName(font) as String == name else { return nil }
+        let string = NSAttributedString(string: run.string, attributes: [.font: font])
+        let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil)
+        guard width >= size else { return nil }
+        let scale = box.width / width
+        guard size * scale <= caret.height else { return nil }
+        return abs(box.width - width) <= 1 ? 1 : scale
     }
 
     /// TextKit omits paragraph spacing from AXAttributedStringForRange but includes it in the same character's RTF.

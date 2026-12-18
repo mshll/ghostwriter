@@ -90,3 +90,47 @@ import Testing
         #expect(FontMatcher.family(sample: "Thanks", positions: positions, size: 16, bold: false, italic: false) == nil)
     }
 }
+
+@MainActor
+@Suite struct NativeZoomTests {
+    @Test(arguments: [0.75, 1, 1.25, 1.5, 2])
+    func measuresScreenWidthIndependentlyOfLineSpacing(scale: Double) throws {
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 360)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let view = NSTextView(frame: frame)
+        scroll.documentView = view
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = 32
+        let font = try #require(NSFont(name: "Helvetica", size: 16))
+        view.textStorage?.setAttributedString(NSAttributedString(
+            string: "Zoom measurement", attributes: [.font: font, .paragraphStyle: paragraph]
+        ))
+        scroll.magnification = scale
+        window.layoutIfNeeded()
+        let range = NSRange(location: 0, length: view.string.utf16.count)
+        let run = try #require(view.accessibilityAttributedString(for: range))
+        let box = view.accessibilityFrame(for: range)
+        let caret = view.accessibilityFrame(for: NSRange(location: range.length - 1, length: 1))
+        let zoom = CaretLocator.zoom(run: run, box: box, caret: caret, name: font.fontName, size: font.pointSize)
+        #expect(zoom == scale)
+    }
+
+    @Test func rejectsMixedFontsAndWrappedRanges() {
+        let key = NSAttributedString.Key(AXName.fontText)
+        let run = NSMutableAttributedString(
+            string: "Mixed fonts", attributes: [key: [AXName.fontName: "Helvetica", AXName.fontSize: 16]]
+        )
+        let caret = CGRect(x: 120, y: 0, width: 1, height: 32)
+        var box = CGRect(x: 0, y: 0, width: 120, height: 64)
+        func measure() -> Double? {
+            CaretLocator.zoom(run: run, box: box, caret: caret, name: "Helvetica", size: 16)
+        }
+        #expect(measure() == nil)
+        box.size.height = caret.height
+        #expect(measure() != nil)
+        run.addAttribute(key, value: [AXName.fontName: "Times", AXName.fontSize: 16], range: NSRange(location: 0, length: 5))
+        #expect(measure() == nil)
+    }
+}

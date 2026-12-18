@@ -38,6 +38,7 @@ final class FieldContext {
     var isWeb = false
     var lineLayout: (height: CGFloat, style: FieldStyle, layout: FieldStyle.LineLayout)?
     var style: (caret: Int, value: FieldStyle)?
+    var zoom: (height: CGFloat, style: FieldStyle, scale: Double)?
     var matchedFont: (size: Double, family: String?)?
     let calibration = CaretCalibration()
 
@@ -266,7 +267,13 @@ struct FieldReader {
             style.fontName = try matchedFont(context, text: text, size: size, style: style)
         }
         if context.canvas == nil, caret.source != .estimate {
-            style.lineLayout = lineLayout(context, text: text, style: style, height: caret.rect.height)
+            let height = caret.rect.height
+            let scale = zoom(context, text: text, caret: caret.rect, style: style)
+            if let size = style.fontSize { style.fontSize = size * scale }
+            style.lineLayout = lineLayout(context, text: text, style: style, height: height)
+            if case .textKit(let spacing) = style.lineLayout {
+                style.lineLayout = .textKit(spacingBelow: spacing * scale)
+            }
         }
 
         var snapshot = FieldSnapshot(
@@ -337,6 +344,16 @@ struct FieldReader {
         guard let cached, (0...3).contains(caret - cached.caret), cached.value.fontName != nil || caret == cached.caret
         else { return nil }
         return cached.value
+    }
+
+    private func zoom(_ context: FieldContext, text: ExtractedText, caret: CGRect, style: FieldStyle) -> Double {
+        guard !context.isWeb, let name = style.fontName, !name.hasPrefix("."), let size = style.fontSize, size > 0
+        else { return 1 }
+        if let cached = context.zoom, cached.height == caret.height, cached.style == style { return cached.scale }
+        guard let scale = try? CaretLocator.zoom(context.element, text: text, caret: caret, name: name, size: size)
+        else { return 1 }
+        context.zoom = (caret.height, style, scale)
+        return scale
     }
 
     /// Only ask for rich text again when the field's font or line height changes.
