@@ -8,4 +8,5 @@ xcuserdata/
 *.gguf
 Ghostwriter.xcodeproj/
 eval/data/
+/eval/private/
 __pycache__/
