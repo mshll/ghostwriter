@@ -34,6 +34,7 @@ public actor ModelDownloader {
 
     public func download(_ spec: ModelSpec, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let remote = spec.downloadURL else { throw InferenceError.downloadFailed("\(spec.displayName) has no download source") }
+        guard spec.sizeBytes > 0 else { throw InferenceError.downloadFailed("the expected size must be positive") }
         guard jobs[spec.id] == nil else { throw InferenceError.alreadyDownloading(spec.displayName) }
         let job = DownloadJob(resumeFile: folder.appending(path: spec.fileName + ".resume"))
         jobs[spec.id] = job
@@ -131,6 +132,10 @@ public actor ModelDownloader {
     private func transfer(
         from remote: URL, to staging: URL, spec: ModelSpec, job: DownloadJob, progress: @escaping @Sendable (Double) -> Void
     ) async throws {
+        if let size = Self.fileSize(staging, regularOnly: true), size > spec.sizeBytes {
+            try FileManager.default.removeItem(at: staging)
+            removeIfPresent(job.resumeFile)
+        }
         var resumePoint = resumePoint(of: staging, etagFile: job.resumeFile, size: spec.sizeBytes)
         try Self.checkSpace(needed: spec.sizeBytes - (resumePoint?.offset ?? 0) + Self.spaceMargin, available: availableSpace())
         while true {
@@ -151,8 +156,15 @@ public actor ModelDownloader {
             }
             switch end {
             case .finished:
+                guard Self.hasSize(spec.sizeBytes, staging) else {
+                    throw InferenceError.downloadFailed("the response did not match the expected size")
+                }
                 removeIfPresent(job.resumeFile)
                 return
+            case .oversized:
+                removeIfPresent(staging)
+                removeIfPresent(job.resumeFile)
+                throw InferenceError.downloadFailed("the response exceeded the expected size")
             case .changed:
                 log.notice("\(spec.fileName, privacy: .public) changed on the server, starting over")
                 resumePoint = nil
@@ -219,10 +231,12 @@ public actor ModelDownloader {
         size > 0 && fileSize(url) == size
     }
 
-    private static func fileSize(_ url: URL) -> Int64? {
+    private static func fileSize(_ url: URL, regularOnly: Bool = false) -> Int64? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
-            return (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            if regularOnly, attributes[.type] as? FileAttributeType != .typeRegular { return nil }
+            return (attributes[.size] as? NSNumber)?.int64Value
         } catch {
             Logger.gw("download").error("Reading the size of \(url.lastPathComponent, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             return nil
@@ -277,6 +291,7 @@ private enum TransferStart: Equatable {
 
 private enum TransferEnd: Sendable {
     case finished
+    case oversized
     case changed
 }
 
@@ -397,6 +412,11 @@ private final class DownloadDelegate: NSObject, URLSessionDataDelegate, Sendable
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let id = dataTask.taskIdentifier
         guard let entry = pending.withLock({ $0[id] }), entry.end == nil, let file = entry.file else { return }
+        guard Int64(data.count) <= entry.target.expectedBytes - entry.position else {
+            pending.withLock { $0[id]?.end = .success(.oversized) }
+            dataTask.cancel()
+            return
+        }
         do {
             try file.write(contentsOf: data)
         } catch {
@@ -406,8 +426,7 @@ private final class DownloadDelegate: NSObject, URLSessionDataDelegate, Sendable
         }
         let position = entry.position + Int64(data.count)
         pending.withLock { $0[id]?.position = position }
-        guard entry.target.expectedBytes > 0 else { return }
-        entry.target.progress(min(1, Double(position) / Double(entry.target.expectedBytes)))
+        entry.target.progress(Double(position) / Double(entry.target.expectedBytes))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
