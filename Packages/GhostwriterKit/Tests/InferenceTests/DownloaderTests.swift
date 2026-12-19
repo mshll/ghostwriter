@@ -14,6 +14,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         var stallAfter: Int?
         var etag = "\"stub\""
         var ignoresRange = false
+        var continueAfter: AsyncStream<Void>?
     }
 
     static let replies = Mutex<[String: Reply]>([:])
@@ -72,10 +73,11 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         let offset = reply.ignoresRange ? 0 : range.flatMap { Int($0.dropFirst("bytes=".count).prefix { $0.isNumber }) } ?? 0
         let partial = reply.status == 200 && offset > 0
         let payload = partial ? reply.body.dropFirst(offset) : reply.body
-        var fields = ["Content-Length": "\(payload.count)", "ETag": reply.etag, "Accept-Ranges": "bytes"]
+        var fields = ["ETag": reply.etag, "Accept-Ranges": "bytes"]
+        if reply.continueAfter == nil { fields["Content-Length"] = "\(payload.count)" }
         if partial { fields["Content-Range"] = "bytes \(offset)-\(reply.body.count - 1)/\(reply.body.count)" }
         let headers = fields
-        let stallAfter = offset == 0 ? reply.stallAfter : nil
+        let stallAfter = offset == 0 || reply.continueAfter != nil ? reply.stallAfter : nil
         let delay = DispatchTimeInterval.milliseconds(Int(reply.delay.components.seconds * 1000 + reply.delay.components.attoseconds / 1_000_000_000_000_000))
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
             guard !stopped.load(ordering: .relaxed),
@@ -84,6 +86,16 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             if let stallAfter {
                 client?.urlProtocol(self, didLoad: payload.prefix(stallAfter))
+                if let continueAfter = reply.continueAfter {
+                    Task { @Sendable [self] in
+                        for await _ in continueAfter {
+                            guard !stopped.load(ordering: .relaxed) else { return }
+                            client?.urlProtocol(self, didLoad: payload.dropFirst(stallAfter))
+                            client?.urlProtocolDidFinishLoading(self)
+                            return
+                        }
+                    }
+                }
                 return
             }
             client?.urlProtocol(self, didLoad: payload)
@@ -246,6 +258,54 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         let spec = makeSpec(.init(status: 200, body: Data(repeating: 7, count: body.count)))
         await #expect(throws: InferenceError.self) { try await makeDownloader().download(spec) { _ in } }
         #expect(!exists(spec.fileName) && !exists(spec.fileName + ".download") && !exists(spec.fileName + ".resume"))
+    }
+
+    @Test(arguments: [false, true]) func oversizedResponseIsDiscarded(resuming: Bool) async throws {
+        let (chunks, sendRemainder) = AsyncStream<Void>.makeStream()
+        defer { sendRemainder.finish() }
+        let offset = resuming ? 50_000 : 0
+        var spec = makeSpec(.init(status: 200, body: body + Data([0]), stallAfter: body.count - offset, continueAfter: chunks))
+        spec.sha256 = nil
+        let staging = folder.appending(path: spec.fileName + ".download")
+        if resuming {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try body.prefix(offset).write(to: staging)
+            try Data("\"stub\"".utf8).write(to: folder.appending(path: spec.fileName + ".resume"))
+        }
+        let downloader = makeDownloader()
+        let reachedLimit = Mutex(false)
+        let model = spec
+        let task = Task {
+            try await downloader.download(model) { progress in
+                if progress == 1 { reachedLimit.withLock { $0 = true } }
+            }
+        }
+        defer { task.cancel() }
+        try await waitUntil { reachedLimit.withLock { $0 } }
+        try #require(reachedLimit.withLock { $0 })
+        // Keep the inode open so we can inspect its length even after cleanup unlinks it.
+        let partial = try FileHandle(forReadingFrom: staging)
+        defer { try? partial.close() }
+        let accepted = UInt64(spec.sizeBytes)
+        #expect(try partial.seekToEnd() == accepted)
+        sendRemainder.yield(())
+        let error = await #expect(throws: InferenceError.self) { try await task.value }
+        guard case .downloadFailed(let reason)? = error else {
+            Issue.record("Expected an oversize download error")
+            return
+        }
+        #expect(reason == "the response exceeded the expected size")
+        #expect(try partial.seekToEnd() == accepted)
+        #expect(fetches(spec) == [resuming ? "1 bytes=50000-" : "1 full"])
+        #expect(!exists(spec.fileName) && !exists(spec.fileName + ".download") && !exists(spec.fileName + ".resume"))
+    }
+
+    @Test func shortResponseIsNotInstalled() async throws {
+        var spec = makeSpec(.init(status: 200, body: body.dropLast()))
+        spec.sha256 = nil
+        let model = spec
+        await #expect(throws: InferenceError.self) { try await makeDownloader().download(model) { _ in } }
+        #expect(!exists(spec.fileName) && exists(spec.fileName + ".download") && exists(spec.fileName + ".resume"))
     }
 
     @Test(arguments: [Stop.cancel, .taskCancel]) func cancelledDownloadLeavesNothingToResume(stop: Stop) async throws {
