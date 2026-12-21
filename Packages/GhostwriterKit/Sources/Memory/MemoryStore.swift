@@ -212,6 +212,12 @@ public final class MemoryStore: Sendable {
                 arguments: [retention.maxSessions]
             )
             removed += db.changesCount
+            let passwordManagers = PasswordManagers.bundleIDs
+            try db.execute(
+                sql: "DELETE FROM writing_sessions WHERE bundleID IN (\(databaseQuestionMarks(count: passwordManagers.count)))",
+                arguments: StatementArguments(passwordManagers)
+            )
+            removed += db.changesCount
             return removed
         }
         state.withLock { state in
