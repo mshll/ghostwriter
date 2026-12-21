@@ -16,8 +16,8 @@ Work on a copy, never on the live database:
 Writing sessions are split by `updatedAt`: the oldest share becomes DIR/history.jsonl (loaded into the memory
 store by gw-eval), the rest DIR/test.jsonl (rows cut at word boundaries, `before` and the true continuation).
 A test session whose word 5-shingles are mostly found in one history session (the same text under a new key)
-is dropped. Both files hold your writing: keep them out of git (DIR defaults to eval/private/history/, which
-is excluded) and never share them. The script prints counts only.
+is dropped. Both files hold your writing: keep them out of git (DIR defaults to eval/data/history/, which
+is ignored) and never share them. The script prints counts only.
 
 The database has no field kind, so every row gets `unknown` unless --kind maps the app's bundle ID to one of
 email, chat, document, search, terminal, code, form, aiPrompt.
@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_web_set import truth_from, truth_ok  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "eval/private/history"
+OUT = ROOT / "eval/data/history"
 SEED = 20261113
 KINDS = {"email", "chat", "document", "search", "terminal", "code", "form", "aiPrompt", "unknown"}
 SHINGLE = 5
