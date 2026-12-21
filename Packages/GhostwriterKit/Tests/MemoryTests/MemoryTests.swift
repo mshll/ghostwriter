@@ -147,6 +147,23 @@ func session(_ key: String, _ text: String, app: String = "com.apple.mail", lang
         #expect(kept == [topics[4], topics[3], topics[2]])
     }
 
+    @Test func openingErasesWritingFromPasswordManagers() throws {
+        let queue = try DatabaseQueue(configuration: MemoryStore.configuration(key: nil))
+        let earlier = try MemoryStore(writer: queue)
+        try earlier.upsertSession(session("note", topics[0], app: "com.apple.keychainaccess"))
+        try earlier.upsertSession(session("mail", topics[1]))
+        let store = try MemoryStore(writer: queue)
+        #expect(try store.writingCount(bundleID: "com.apple.keychainaccess") == 0)
+        #expect(try store.examples(query: "ridge trail", bundleID: "com.apple.mail", language: nil, limit: 5, excludingKey: nil) == [topics[1]])
+    }
+
+    @Test func importSkipsPasswordManagers() throws {
+        let store = try MemoryStore.inMemory()
+        let added = try store.importSessions([session("note", topics[0], app: "com.1password.1password"), session("mail", topics[1])])
+        #expect(added == 1)
+        #expect(try store.writingCount(bundleID: nil) == 1)
+    }
+
     @Test func acceptanceEventsOlderThanTheLimitArePurged() throws {
         let store = try MemoryStore.inMemory()
         for age in [401.0, 399.0] {
