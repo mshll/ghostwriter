@@ -61,10 +61,10 @@ uv run --script eval/scripts/build_history_set.py "$TMPDIR/ghostwriter-copy.sqli
 rm "$TMPDIR/ghostwriter-copy.sqlite"
 ```
 
-The script splits your recorded writing by date. The older sessions become `history.jsonl`, the newer ones `test.jsonl`, with rows cut at word boundaries. It drops test sessions that repeat a history session. The database does not store field kinds, so `--kind` sets them per app. Both files hold your writing. They go to `eval/private/history/`, which git ignores. Keep them on your Mac.
+The script splits your recorded writing by date. The older sessions become `history.jsonl`, the newer ones `test.jsonl`, with rows cut at word boundaries. It drops test sessions that repeat a history session. The database does not store field kinds, so `--kind` sets them per app. Both files hold your writing. They go to `eval/data/history/`, which git ignores. Keep them on your Mac.
 
 ```sh
-gw-eval --score --set eval/private/history/test.jsonl --history eval/private/history/history.jsonl
+gw-eval --score --set eval/data/history/test.jsonl --history eval/data/history/history.jsonl
 ```
 
 With `--history`, each request gets examples and word bias as in the app at the default personalization strength.
