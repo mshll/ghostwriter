@@ -382,6 +382,44 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(try Data(contentsOf: url) == body)
     }
 
+    @Test(arguments: [true, false]) func stagingLinkIsNotFollowed(targetExists: Bool) async throws {
+        let spec = makeSpec(.init(status: 200, body: body))
+        let target = folder.appending(path: "untouched")
+        let original = Data("original".utf8)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if targetExists { try original.write(to: target) }
+        let staging = folder.appending(path: spec.fileName + ".download")
+        try FileManager.default.createSymbolicLink(at: staging, withDestinationURL: target)
+
+        await expectInvalidStaging(spec, staging: staging)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: staging.path) == target.path)
+        #expect(!exists(spec.fileName) && !exists(spec.fileName + ".resume"))
+        if targetExists {
+            #expect(try Data(contentsOf: target) == original)
+        } else {
+            #expect(!exists(target.lastPathComponent))
+        }
+    }
+
+    @Test func stagingDirectoryIsNotRemoved() async throws {
+        let spec = makeSpec(.init(status: 200, body: body))
+        let staging = folder.appending(path: spec.fileName + ".download")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+
+        await expectInvalidStaging(spec, staging: staging)
+        #expect(try staging.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+        #expect(!exists(spec.fileName) && !exists(spec.fileName + ".resume"))
+    }
+
+    private func expectInvalidStaging(_ spec: ModelSpec, staging: URL) async {
+        let error = await #expect(throws: InferenceError.self) { try await makeDownloader().download(spec) { _ in } }
+        guard case .downloadFailed(let reason)? = error else {
+            Issue.record("Expected an invalid staging error")
+            return
+        }
+        #expect(reason == "\(staging.lastPathComponent) is not a regular staging file. Move it out of the models folder and retry")
+    }
+
     @Test func spaceCheckNeedsSizePlusMargin() throws {
         #expect(throws: InferenceError.self) { try ModelDownloader.checkSpace(needed: 10, available: 9) }
         try ModelDownloader.checkSpace(needed: 10, available: 10)

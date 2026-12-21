@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import GWCore
 import os
@@ -71,12 +72,12 @@ public actor ModelDownloader {
             return destination
         }
         // A complete staging file is left behind when the app quits during the checksum; verify it again instead.
-        if !Self.hasSize(spec.sizeBytes, staging) {
+        if !Self.hasSize(spec.sizeBytes, staging, regularOnly: true) {
             try await transfer(from: remote, to: staging, spec: spec, job: job, progress: progress)
         }
         try job.checkCancellation()
         if let expected = spec.sha256 {
-            let actual = try await Self.sha256(of: staging, isCancelled: { job.isCancelled })
+            let actual = try await Self.sha256(of: staging, noFollow: true, isCancelled: { job.isCancelled })
             guard actual == expected else {
                 removeIfPresent(staging)
                 throw InferenceError.checksumMismatch(expected: expected, actual: actual)
@@ -173,7 +174,7 @@ public actor ModelDownloader {
     }
 
     private func resumePoint(of staging: URL, etagFile: URL, size: Int64) -> ResumePoint? {
-        guard let offset = Self.fileSize(staging), offset > 0, offset < size,
+        guard let offset = Self.fileSize(staging, regularOnly: true), offset > 0, offset < size,
               FileManager.default.fileExists(atPath: etagFile.path)
         else { return nil }
         do {
@@ -227,8 +228,8 @@ public actor ModelDownloader {
         }
     }
 
-    private static func hasSize(_ size: Int64, _ url: URL) -> Bool {
-        size > 0 && fileSize(url) == size
+    private static func hasSize(_ size: Int64, _ url: URL, regularOnly: Bool = false) -> Bool {
+        size > 0 && fileSize(url, regularOnly: regularOnly) == size
     }
 
     private static func fileSize(_ url: URL, regularOnly: Bool = false) -> Int64? {
@@ -243,11 +244,13 @@ public actor ModelDownloader {
         }
     }
 
-    static func sha256(of url: URL, isCancelled: @escaping @Sendable () -> Bool = { false }) async throws -> String {
+    static func sha256(
+        of url: URL, noFollow: Bool = false, isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 do {
-                    let handle = try FileHandle(forReadingFrom: url)
+                    let handle = try (noFollow ? TransferTarget.openStaging(url, flags: O_RDONLY) : FileHandle(forReadingFrom: url))
                     defer { try? handle.close() }
                     var hasher = SHA256()
                     while true {
@@ -302,6 +305,29 @@ private struct TransferTarget: Sendable {
     var expectedBytes: Int64
     var progress: @Sendable (Double) -> Void
 
+    static func openStaging(_ url: URL, flags: Int32) throws -> FileHandle {
+        let descriptor = Darwin.open(url.path, flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+        guard descriptor >= 0 else {
+            let code = errno
+            var info = stat()
+            if code == ELOOP || (lstat(url.path, &info) == 0 && (info.st_mode & mode_t(S_IFMT)) != mode_t(S_IFREG)) {
+                throw invalidStaging(url)
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            throw invalidStaging(url)
+        }
+        return file
+    }
+
+    private static func invalidStaging(_ url: URL) -> InferenceError {
+        .downloadFailed("\(url.lastPathComponent) is not a regular staging file. Move it out of the models folder and retry")
+    }
+
     /// Truncates before saving the ETag, so a quit in between never pairs old bytes with the new ETag.
     func open(for start: TransferStart) throws -> (FileHandle, position: Int64)? {
         let offset: Int64
@@ -310,10 +336,7 @@ private struct TransferTarget: Sendable {
         case .replace: offset = 0
         case .changed, .failed: return nil
         }
-        if !FileManager.default.fileExists(atPath: staging.path) {
-            FileManager.default.createFile(atPath: staging.path, contents: nil)
-        }
-        let file = try FileHandle(forWritingTo: staging)
+        let file = try Self.openStaging(staging, flags: O_WRONLY | O_CREAT)
         try file.truncate(atOffset: UInt64(offset))
         if case .replace(let etag) = start {
             if let etag {
