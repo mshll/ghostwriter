@@ -111,7 +111,7 @@ enum ScreenText {
     }
 
     nonisolated(unsafe) private static let trailingClock =
-        /\s*(?:[01]?\d|2[0-3])[:.][0-5]\d(?:\s?[AaPp]\.?[Mm]\.?)?\s*$/
+        /(?:^|[·•|–—]|\s-)\s*(?:[01]?\d|2[0-3])[:.][0-5]\d(?:\s?[AaPp]\.?[Mm]\.?)?\s*$/
 
     private static func stripTrailingClock(_ line: String) -> String {
         let stripped = line.replacing(trailingClock, with: "")

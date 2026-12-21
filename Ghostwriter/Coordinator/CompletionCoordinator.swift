@@ -82,7 +82,6 @@ final class CompletionCoordinator {
     private var deleteSettle: Task<Void, Never>?
     private var charactersSinceExamples = 0
     private var acceptWatchdog: Task<Void, Never>?
-    private var followers: (language: String?, value: [String: [String: Double]])?
     private var monitorsStarted = false
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
@@ -393,10 +392,14 @@ final class CompletionCoordinator {
         if titleChanged, let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
             // Recent contexts are kept: titles also change with edit markers right after focus.
             Self.log.info("Reloading context: the window title changed")
-            loadContext(for: snapshot)
+            loadContext(for: snapshot, refreshScreen: true)
         } else if startsDraft, let transcript = snapshot.transcript, let context, context.transcript != transcript {
             Self.log.info("Reloading context: new output above the prompt")
             loadContext(for: snapshot)
+        } else if startsDraft, [.chat, .aiPrompt, .email].contains(snapshot.kind),
+                  preferences.screenContextEnabled, rule(for: snapshot).screenContextEnabled != false,
+                  let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
+            loadContext(for: snapshot, refreshScreen: true)
         }
         if let current = suggestion {
             if snapshot.selectedText.isEmpty, !endsTypingThrough(snapshot),
@@ -669,9 +672,12 @@ final class CompletionCoordinator {
 
     // MARK: Generation
 
-    /// Inline text changes replace the running request without cancelling the engine: it keeps whatever of its
+    private enum Trigger { case typing, acceptance, manual }
+
+    /// Inline text changes replace the running request without cancelling the engine. It keeps whatever of its
     /// search still fits the new text.
-    private func requestCompletion(for read: FieldSnapshot, mode: CompletionRequest.Mode = .inline, forced: Bool = false) {
+    private func requestCompletion(for read: FieldSnapshot, mode: CompletionRequest.Mode = .inline, trigger: Trigger = .typing) {
+        let forced = trigger == .manual
         let snapshot = withoutComposedLetter(read)
         guard mayComplete(snapshot, forced: forced) else {
             cancelGeneration()
@@ -686,7 +692,7 @@ final class CompletionCoordinator {
         } else {
             detachSuggestions()
         }
-        startGeneration(for: snapshot, mode: mode, forced: forced)
+        startGeneration(for: snapshot, mode: mode, trigger: trigger)
     }
 
     /// A lone Hangul letter at the caret is the start of a syllable the input method still composes. The model
@@ -699,8 +705,8 @@ final class CompletionCoordinator {
         return snapshot
     }
 
-    private func startGeneration(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode, forced: Bool) {
-        let delay: Duration = !forced && BuiltInAppRules.isTerminal(snapshot.app.bundleID) ? .milliseconds(30) : .zero
+    private func startGeneration(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode, trigger: Trigger) {
+        let delay: Duration = trigger != .manual && BuiltInAppRules.isTerminal(snapshot.app.bundleID) ? .milliseconds(30) : .zero
         generationCount += 1
         let id = generationCount
         let task = Task { [weak self] in
@@ -709,7 +715,7 @@ final class CompletionCoordinator {
             } catch {
                 return
             }
-            await self?.generate(for: snapshot, mode: mode, id: id, forced: forced)
+            await self?.generate(for: snapshot, mode: mode, id: id, trigger: trigger)
             self?.generationFinished(id)
         }
         inFlight = (id, mode, task)
@@ -736,10 +742,11 @@ final class CompletionCoordinator {
         self.inFlight = nil
     }
 
-    private func generate(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode, id: Int, forced: Bool) async {
+    private func generate(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode, id: Int, trigger: Trigger) async {
         guard let builder = models.builder else { return }
         let keystroke = lastTyping
         let started = ContinuousClock.now
+        let erasures = services.memory?.erasureCount
         let sessionContext = await currentContext()
         let contextReady = ContinuousClock.now
         guard !Task.isCancelled else { return }
@@ -748,16 +755,17 @@ final class CompletionCoordinator {
         let request = CompletionRequest(
             prompt: prompt.text,
             partialWord: prompt.partialWord,
+            localSuffix: prompt.localSuffix,
             textAfter: midLine ? Self.restOfLine(snapshot.textAfter) : "",
             maxWords: mode == .draft ? Self.draftWords : maxWords,
             mode: mode,
             bias: await bias(for: prompt.language),
             stopStrings: BuiltPrompt.stopStrings
         )
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, services.memory?.erasureCount == erasures else { return }
         let promptReady = ContinuousClock.now
         if mode == .inline {
-            await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, forced: forced)
+            await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, trigger: trigger)
             return
         }
         var onPartial: (@Sendable (String) -> Void)?
@@ -782,9 +790,9 @@ final class CompletionCoordinator {
 
     private func streamSuggestions(
         for request: CompletionRequest, from snapshot: FieldSnapshot, keystroke: ContinuousClock.Instant?, preparation: Duration,
-        forced: Bool
+        trigger: Trigger
     ) async {
-        let subscription = services.engine.suggestions(for: request)
+        let subscription = services.engine.suggestions(for: request, automaticStart: trigger == .typing && suggestion == nil)
         var logged = false
         for await update in subscription.updates {
             guard !Task.isCancelled else { return }
@@ -797,7 +805,7 @@ final class CompletionCoordinator {
         }
         if !logged, !Task.isCancelled {
             Self.log.info("Suggestion: none for this text (\(snapshot.isMidLine ? "mid-line" : "line end", privacy: .public))")
-            if forced { NSSound.beep() }
+            if trigger == .manual { NSSound.beep() }
         }
     }
 
@@ -813,7 +821,8 @@ final class CompletionCoordinator {
             domain: snapshot.url?.host(),
             fieldKind: snapshot.kind,
             fieldLabel: snapshot.label,
-            examples: context.examples,
+            examples: preferences.personalizationStrength > 0 && context.erasureCount == services.memory?.erasureCount
+                ? context.examples : [],
             clipboard: context.clipboard,
             screenText: context.screenText,
             recentWindow: context.recentWindow,
@@ -885,7 +894,7 @@ final class CompletionCoordinator {
 
     // MARK: Context
 
-    private func loadContext(for snapshot: FieldSnapshot) {
+    private func loadContext(for snapshot: FieldSnapshot, refreshScreen: Bool = false) {
         let rule = rule(for: snapshot)
         let request = ContextRequest(
             snapshot: snapshot,
@@ -894,7 +903,7 @@ final class CompletionCoordinator {
             includeRecentWindow: readsRecentWindows,
             allowOCR: preferences.ocrEnabled && appState.screenRecordingGranted,
             clipboard: preferences.clipboardContextEnabled ? ClipboardReader.recentText(maxAge: 120, maxCharacters: 1500) : nil,
-            sessionKey: recorder.key
+            sessionKey: recorder.key, refreshScreen: refreshScreen
         )
         charactersSinceExamples = 0
         let task = Task { [memory = services.memory, screen, recentWindows, builder = models.builder] in
@@ -904,9 +913,13 @@ final class CompletionCoordinator {
         Task { [weak self] in
             let loaded = await task.value
             guard let self, self.contextTask == task else { return }
+            if refreshScreen {
+                await self.stage(loaded)
+                guard self.contextTask == task else { return }
+            }
             self.context = loaded
             Self.log.info("Context loaded: screen \(loaded.screenText?.count ?? 0, privacy: .public) chars, left window \(loaded.recentWindow?.text.count ?? 0, privacy: .public) chars, \(loaded.examples.count, privacy: .public) examples")
-            if let current = self.field {
+            if !refreshScreen, let current = self.field {
                 self.prewarm(current, context: loaded)
             }
             await self.swapInOCRText(from: request, session: task)
@@ -954,12 +967,16 @@ final class CompletionCoordinator {
         charactersSinceExamples = 0
         let limit = Self.exampleLimits[preferences.personalizationStrength]
         Task { [weak self, memory = services.memory, key = recorder.key] in
+            let erasures = memory?.erasureCount ?? 0
             let examples = await ContextRequest.examples(for: snapshot, limit: limit, excluding: key, memory: memory)
-            guard let self, self.field?.id == snapshot.id, var next = self.context, next.examples != examples else { return }
+            guard let self, self.field?.id == snapshot.id, var next = self.context,
+                  next.examples != examples || next.erasureCount != erasures else { return }
             next.examples = examples
+            next.erasureCount = erasures
             await self.stage(next)
             guard self.field?.id == snapshot.id, self.context != nil else { return }
             self.context?.examples = examples
+            self.context?.erasureCount = erasures
             Self.log.info("Swapped in \(examples.count, privacy: .public) refreshed examples")
         }
     }
@@ -967,9 +984,6 @@ final class CompletionCoordinator {
     private func bias(for language: String?) async -> TokenBias? {
         let strength = Self.biasStrengths[preferences.personalizationStrength]
         guard strength > 0, let memory = services.memory else { return nil }
-        if let followers, followers.language == language {
-            return followers.value.isEmpty ? nil : TokenBias(followers: followers.value, strength: strength)
-        }
         let loaded = await Task.detached {
             do {
                 return try memory.followers(language: language, limit: 8)
@@ -978,7 +992,6 @@ final class CompletionCoordinator {
                 return [:]
             }
         }.value
-        followers = (language, loaded)
         return loaded.isEmpty ? nil : TokenBias(followers: loaded, strength: strength)
     }
 
@@ -1165,7 +1178,7 @@ final class CompletionCoordinator {
         lastTyping = .now
         scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
         guard suggestion == nil || !power.prefersEconomy else { return }
-        requestCompletion(for: predicted)
+        requestCompletion(for: predicted, trigger: .acceptance)
     }
 
     /// Some apps (Chrome) drop a paste while an input method still composes the last syllable or word. Selecting
@@ -1754,7 +1767,7 @@ final class CompletionCoordinator {
         hideAll()
         // A multi-sentence draft in the middle of a line breaks the text after the caret (eval: half of mid-line rows).
         let mode: CompletionRequest.Mode = snapshot.isMidLine ? .inline : mode
-        requestCompletion(for: snapshot, mode: mode, forced: true)
+        requestCompletion(for: snapshot, mode: mode, trigger: .manual)
     }
 
     private func presentSelectionActions() {

@@ -108,7 +108,7 @@ struct Harness {
         beforeAnchors.set(built.beforeAnchor, for: row.id)
         let prompt = options.promptVariant.apply(to: built.text, before: String(before.dropLast(built.partialWord.count)))
         return CompletionRequest(
-            prompt: prompt, partialWord: built.partialWord, textAfter: String(after.prefix { !$0.isNewline }),
+            prompt: prompt, partialWord: built.partialWord, localSuffix: built.localSuffix, textAfter: String(after.prefix { !$0.isNewline }),
             maxWords: options.maxWords, mode: options.draft ? .draft : .inline, beams: options.beams, topK: options.topK,
             bias: try personalization?.bias(language: built.language), tuning: options.tuning, stopStrings: options.stopStrings ? BuiltPrompt.stopStrings : []
         )
@@ -121,7 +121,7 @@ struct Harness {
 
     func firstShown(_ request: CompletionRequest) async throws -> (candidates: [Candidate], milliseconds: Double, stats: GenerationStats) {
         let start = ContinuousClock.now
-        for await update in engine.suggestions(for: request).updates where !update.candidates.isEmpty {
+        for await update in engine.suggestions(for: request, automaticStart: true).updates where !update.candidates.isEmpty {
             return (update.candidates, milliseconds(since: start), GenerationStats())
         }
         return ([], milliseconds(since: start), GenerationStats())
@@ -181,6 +181,11 @@ func evaluate(_ options: Options, set: URL) async throws {
             id: row.id, kind: row.kind, before: row.before, after: coldRequest.textAfter, completion: cold.candidates.first?.text ?? "",
             alternatives: cold.candidates.dropFirst().map(\.text), truth: row.truth, reference: row.reference
         )
+        result.candidateScores = cold.candidates.map(\.score)
+        if let word = row.truth.flatMap({ Metrics.units($0).first?.text }),
+           let index = cold.candidates.firstIndex(where: { Metrics.units($0.text).first?.text == word }) {
+            result.firstMatchingRank = index + 1
+        }
         result.coldMilliseconds = cold.milliseconds
         result.promptTokens = cold.stats.promptTokens - cold.stats.reusedTokens
         result.prefillMilliseconds = cold.stats.prefillMilliseconds
@@ -212,6 +217,7 @@ func evaluate(_ options: Options, set: URL) async throws {
         }
     }
 
+    await harness.engine.unload()
     let summary = Summary(results: results, options: options)
     print("""
 

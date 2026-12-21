@@ -475,6 +475,18 @@ func session(_ key: String, _ text: String, app: String = "com.apple.mail", lang
 }
 
 @Suite struct Followers {
+    @Test func recurringPhrasesPreserveNamesAndRespectSentenceBreaksAndErasure() throws {
+        let store = try MemoryStore.inMemory()
+        try store.upsertSession(session("a", "Send to Maya. Send to Maya. Talk to Jack. Talk to Jack."))
+        let table = try store.followers(language: nil, limit: 8)
+        #expect(table["send to"] == ["Maya": 1])
+        #expect(table["talk to"] == ["Jack": 1])
+        #expect(table["to"] == ["Maya": 0.5, "Jack": 0.5])
+        #expect(table["maya send"] == nil)
+        try store.eraseWriting(bundleID: nil)
+        #expect(try store.followers(language: nil, limit: 8).isEmpty)
+    }
+
     @Test func bigramsAreCountedWithinSentencesAndNormalized() throws {
         let store = try MemoryStore.inMemory()
         try store.upsertSession(session("a", "Thank you so much for the help. Thank you so much again. I said thank you twice. Room 4 is free. Room 4 is free."))

@@ -99,10 +99,13 @@ public actor CompletionEngine {
 
     // MARK: Continuous suggestions
 
-    public nonisolated func suggestions(for request: CompletionRequest) -> SuggestionSubscription {
+    public nonisolated func suggestions(for request: CompletionRequest, automaticStart: Bool = false) -> SuggestionSubscription {
         let (updates, continuation) = AsyncStream.makeStream(of: SuggestionUpdate.self, bufferingPolicy: .bufferingNewest(4))
         let id = submissions.add(1, ordering: .relaxed).newValue
-        let submission = Scheduler.Submission(id: id, request: request, ticket: abort.ticket, continuation: continuation, submitted: .now)
+        let submission = Scheduler.Submission(
+            id: id, request: request, ticket: abort.ticket, continuation: continuation, submitted: .now,
+            automaticStart: automaticStart
+        )
         let replaced = mailbox.withLock { slot in
             defer { slot = submission }
             return slot

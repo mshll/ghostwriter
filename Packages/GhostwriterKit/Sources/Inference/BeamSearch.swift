@@ -82,9 +82,7 @@ final class BeamSearch {
     private var parkRequested = false
     private var expanding: Set<Int32> = []
 
-    private static let constrainedListLimit = 4096
     private static let draftMinimumWords = 8.0
-    private static let constrainedScanSize = 512
     private static let newline: UInt8 = 0x0A
     private static let space: UInt8 = 0x20
 
@@ -251,10 +249,23 @@ final class BeamSearch {
         return result
     }
 
+    /// A shorter alternative can reach a word boundary before the best beam.
+    func hasStrongerBeam(than candidate: Candidate) -> Bool {
+        guard let leader = pending.first else { return false }
+        return score(leader.path) > candidate.score
+    }
+
+    var leaderEndsInCJK: Bool {
+        guard let leader = pending.first, let last = text(of: leader).last else { return false }
+        return TextRules.isCJK(last)
+    }
+
     func provisional() -> [Candidate] {
         var scored = finished.compactMap { entry in text(of: entry).map { ($0, score(entry.path)) } }
-        for beam in pending {
-            let text = TextRules.trimmingTrailingWhitespace(TextRules.trimmingPartialWord(text(of: beam)))
+        for (index, beam) in pending.enumerated() {
+            let raw = text(of: beam)
+            let confirmed = index == 0 && raw == request.localSuffix
+            let text = confirmed ? raw : TextRules.trimmingTrailingWhitespace(TextRules.trimmingPartialWord(raw))
             if TextRules.hasWordCharacter(text) { scored.append((text, score(beam.path))) }
         }
         let limit = min(max(request.tuning.maxCandidates, 1), session.maxBeams - 1)
@@ -374,19 +385,10 @@ final class BeamSearch {
     private func expandConstrained(
         _ beam: Beam, parent: Int, logits: UnsafeBufferPointer<Float>, normalizer: Float, into children: inout [Beam]
     ) {
-        let remaining = Array(beam.remaining(required))
-        var options: [TokenLogit]
-        if let listed = vocabulary.tokens(satisfying: remaining, limit: Self.constrainedListLimit) {
-            options = listed.map { TokenLogit(token: $0, logit: logits[Int($0)]) }
-        } else {
-            options = LogitMath.topK(logits, k: Self.constrainedScanSize).filter {
-                !vocabulary.isBanned($0.token) && !vocabulary.isEndOfGeneration($0.token)
-                    && pieceSatisfies(vocabulary.piece($0.token), remaining)
-            }
-        }
-        options.sort { $0.logit > $1.logit }
+        let remaining = beam.remaining(required)
+        let options = LogitMath.topK(logits, among: vocabulary.tokens(satisfying: remaining).lazy.map(Int.init), k: topK)
         var parentFinished = false
-        for option in options.prefix(topK) {
+        for option in options {
             let piece = vocabulary.piece(option.token)
             let overflow = piece.dropFirst(remaining.count)
             if overflow.contains(Self.newline) { continue }
@@ -436,11 +438,24 @@ final class BeamSearch {
     }
 
     private func applyBias(to row: UnsafeMutablePointer<Float>, for beam: Beam) {
-        guard let bias = request.bias, bias.strength != 0, beam.remaining(required).allSatisfy({ $0 == Self.space }) else { return }
+        guard let bias = request.bias, bias.strength != 0 else { return }
+        let remaining = beam.remaining(required)
+        guard remaining.isEmpty || beam.bytes.allSatisfy({ $0 == Self.space }) else { return }
         let recent = prompt.tail + TextRules.decodeComplete(beam.bytes)
-        guard let word = TextRules.lastWord(of: recent), let followers = bias.followers[word.lowercased()] else { return }
-        for (follower, weight) in followers {
+        guard let word = TextRules.lastWord(of: recent) else { return }
+        let key = word.lowercased().replacingOccurrences(of: "’", with: "'")
+        let before = recent.reversed().drop { $0 == " " || $0 == "\t" }.dropFirst(word.count)
+        let phrase = TextRules.lastWord(of: String(before.reversed())).map {
+            $0.lowercased().replacingOccurrences(of: "’", with: "'") + " " + key
+        }
+        guard let followers = phrase.flatMap({ bias.followers[$0] }) ?? bias.followers[key] else { return }
+        let prefix = remaining.drop { $0 == Self.space }
+        var weights: [Int32: Double] = [:]
+        for (follower, weight) in followers where follower.utf8.starts(with: prefix) {
             guard let token = session.firstToken(of: follower) else { continue }
+            weights[token] = max(weight, weights[token] ?? 0)
+        }
+        for (token, weight) in weights {
             row[Int(token)] += Float(bias.strength * log1p(weight))
         }
     }

@@ -94,6 +94,9 @@ struct RowResult: Codable {
     var midLine: Bool
     var completion: String
     var alternatives: [String]
+    /// In display order, starting with the first suggestion.
+    var candidateScores: [Double]?
+    var firstMatchingRank: Int?
     var truth: String?
     var reference: String?
     var warmCompletion: String?

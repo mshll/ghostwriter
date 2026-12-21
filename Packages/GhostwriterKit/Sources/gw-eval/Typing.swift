@@ -240,7 +240,10 @@ func folded(_ text: String) -> String {
 }
 
 func advance(_ candidates: [String], by typed: String) -> [String] {
-    candidates.compactMap { candidate in
-        candidate.hasPrefix(typed) && candidate.count > typed.count ? String(candidate.dropFirst(typed.count)) : nil
+    guard !typed.isEmpty else { return candidates.filter { !$0.isEmpty } }
+    return candidates.compactMap { candidate in
+        // Replays contain committed characters, never intermediate input method states.
+        guard candidate.hasPrefix(typed) else { return nil }
+        return ShownSuggestion.advance(candidate, by: typed)?.rest
     }
 }

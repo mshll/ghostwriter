@@ -9,6 +9,7 @@ final class Scheduler {
         var ticket: Int
         var continuation: AsyncStream<SuggestionUpdate>.Continuation?
         var submitted: ContinuousClock.Instant
+        var automaticStart = false
     }
 
     private enum Relation {
@@ -27,6 +28,7 @@ final class Scheduler {
     private var prepared: (id: Int, prompt: PreparedPrompt)?
     private var publications: [Publication] = []
     private var lastPublished: [Candidate] = []
+    private var deferredFirstSuggestion = false
     private var rerankTotals: [[Int32]: Double] = [:]
     private var rerankVersion = -1
     private var midLineScored: [[UInt8]] = []
@@ -44,6 +46,7 @@ final class Scheduler {
         targetDone = false
         reused = false
         lastPublished = []
+        deferredFirstSuggestion = false
         guard let search else { return }
         switch relation(of: next.request, to: search) {
         case .same:
@@ -133,7 +136,13 @@ final class Scheduler {
         self.search = search
         midLineScored = []
         try search.start()
-        if search.isDone, target.request.textAfter.isEmpty { try finish(search) }
+        if target.request.textAfter.isEmpty {
+            if search.isDone {
+                try finish(search)
+            } else if target.request.localSuffix != nil || (target.automaticStart && search.leaderEndsInCJK) {
+                publishCurrent(of: search)
+            }
+        }
     }
 
     private func publishCurrent(of search: BeamSearch) {
@@ -232,12 +241,26 @@ final class Scheduler {
 
     private func publish(_ candidates: [Candidate], final: Bool) {
         guard let target else { return }
+        if !final, lastPublished.isEmpty, target.automaticStart, !deferredFirstSuggestion,
+           target.request.textAfter.isEmpty, let best = candidates.first,
+           search?.hasStrongerBeam(than: best) == true || Self.isTied(in: candidates, for: target.request) {
+            deferredFirstSuggestion = true
+            return
+        }
         let update = SuggestionUpdate(
             candidates: candidates, isFinal: final, milliseconds: target.submitted.duration(to: .now).milliseconds, reused: reused
         )
         target.continuation?.yield(update)
         lastPublished = candidates
         if collectsPublications { publications.append(Publication(request: target.id, update: update)) }
+    }
+
+    /// Only 3 of 41 near-ties matched the next word on the web calibration set. Wait at most one update.
+    static func isTied(in candidates: [Candidate], for request: CompletionRequest) -> Bool {
+        guard request.mode == .inline, request.textAfter.isEmpty, request.partialWord.isEmpty,
+              request.prompt.last == " ", candidates.count > 1,
+              candidates[0].score - candidates[1].score < 0.1 else { return false }
+        return TextRules.words(candidates[0].text).first != TextRules.words(candidates[1].text).first
     }
 
     private func end() {

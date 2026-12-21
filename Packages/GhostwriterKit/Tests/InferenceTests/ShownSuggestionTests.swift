@@ -2,6 +2,15 @@ import Testing
 @testable import Inference
 
 @Suite struct ShownSuggestionTests {
+    @Test func typingTheWordReleasesTabWhenOnlyPunctuationRemains() {
+        #expect(ShownSuggestion.advance("ready.", by: "ready") == nil)
+        #expect(ShownSuggestion.advance("تم، ", by: "تم") == nil)
+        #expect(ShownSuggestion.advance("ready, thanks", by: "ready")?.rest == ", thanks")
+        #expect(ShownSuggestion.advance("ready!", by: "read")?.rest == "y!")
+        #expect(ShownSuggestion.advance("ready.", by: "ready", isDraft: true)?.rest == ".")
+        #expect(ShownSuggestion.advance("드립니다.", by: "드립니ㄷ")?.composing == "다")
+    }
+
     @Test func showsTheUpdateWhenNothingShows() {
         #expect(ShownSuggestion.merge(shown: [], drawn: false, update: [" to take", " to have"]) == [" to take", " to have"])
     }

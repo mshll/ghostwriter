@@ -92,6 +92,7 @@ public struct PromptBudgets: Sendable, Hashable {
 public struct BuiltPrompt: Sendable, Hashable {
     public var text: String
     public var partialWord: String
+    public var localSuffix: String?
     public var language: String?
     public var includesDate = false
     /// Where the kept text before the caret starts, for the next inline prompt's `PromptContext.beforeAnchor`.

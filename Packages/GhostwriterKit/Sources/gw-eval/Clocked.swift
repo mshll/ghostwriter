@@ -41,6 +41,7 @@ func simulateClocked(_ options: Options, set: URL, mode: EngineMode) async throw
             print(result.id, result.lang, "saved \(result.characters - result.keystrokes)/\(result.characters)", "shown \(result.shown) used \(result.used)", "waits \(result.waits.map { Int($0) })")
         }
     }
+    await harness.engine.unload()
     print("simulated \(results.count) rows in \(format(milliseconds(since: start) / 1000)) s, engine \(mode), " + (options.typingSpeed.map { "\(format($0)) characters per second" } ?? "no clock"))
     func line(_ members: [ClockedResult]) -> String {
         let characters = members.map(\.characters).reduce(0, +)
@@ -131,8 +132,11 @@ private struct ClockedRow {
         var nextRead = 0.0
         var readSubmits = false
 
-        func submit(at time: Double) throws {
-            let subscription = engine.suggestions(for: try harness.request(for: row, before: row.before + String(target[..<typed])))
+        func submit(at time: Double, accepted: Bool = false) throws {
+            let subscription = engine.suggestions(
+                for: try harness.request(for: row, before: row.before + String(target[..<typed])),
+                automaticStart: mode != .oneshot && visible.isEmpty && !accepted
+            )
             requests[subscription.id] = (typed, time)
             inFlight = subscription.id
             result.requests += 1
@@ -258,10 +262,10 @@ private struct ClockedRow {
             let atRead = readLag > 0 && accepted == nil
             switch mode {
             case .continuous:
-                if atRead { readSubmits = true } else { try submit(at: keystrokeTime) }
+                if atRead { readSubmits = true } else { try submit(at: keystrokeTime, accepted: accepted != nil) }
             case .economy:
                 if visible.isEmpty {
-                    if atRead { readSubmits = true } else { try submit(at: keystrokeTime) }
+                    if atRead { readSubmits = true } else { try submit(at: keystrokeTime, accepted: accepted != nil) }
                 }
             case .oneshot:
                 if visible.isEmpty {

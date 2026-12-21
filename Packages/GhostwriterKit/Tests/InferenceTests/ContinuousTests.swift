@@ -4,6 +4,107 @@ import Testing
 @testable import Inference
 
 @Suite struct ContinuousSuggestionTests {
+    @Test func commonPrefixFindsTheBestMatchOutsideTheGlobalShortlist() throws {
+        let unrelated = (0..<512).map { " other\($0)" }
+        let matches = (0..<4096).map { " test\($0)" }
+        let pieces = ["<s>"] + unrelated + matches + [" text"]
+        let vocabulary = LlamaVocabulary(pieces: pieces.map { Array($0.utf8) }, endOfGeneration: [], bos: 0) { _, _ in [0] }
+        let session = Session(
+            vocabulary: vocabulary, context: FakeContext(language: ToyLanguage()), maxBeams: CompletionEngine.maxBeams,
+            sequences: CompletionEngine.sequenceCount, rowSlots: 0
+        )
+        for index in pieces.indices { session.promptLogits[index] = index <= unrelated.count ? 2 : 0 }
+        session.promptLogits[pieces.count - 1] = 1
+        let request = CompletionRequest(prompt: "some ", partialWord: "t", localSuffix: "ext", maxWords: 4)
+        var stats = GenerationStats()
+        let prompt = session.prepare(prompt: request.prompt, partialWord: request.partialWord, stats: &stats)
+        let search = BeamSearch(session: session, request: request, prompt: prompt, abort: AbortSignal(), parks: false)
+        defer { search.release() }
+        try search.start()
+        #expect(search.provisional().first?.text == "ext")
+    }
+
+    @Test func anUnfinishedLeaderBeatsAnEarlySuffix() async throws {
+        let request = CompletionRequest.toy("i saw the")
+        let direct = await ToyEngine.make()
+        let manual = await direct.settle(request)
+        let toy = await ToyEngine.make()
+        let stream = toy.engine.suggestions(for: request, automaticStart: true)
+        var automatic: [SuggestionUpdate] = []
+        while let unit = await toy.engine.runUnit() {
+            automatic += unit.publications.filter { $0.request == stream.id }.map(\.update)
+        }
+        #expect(manual.first?.candidates.first?.text == "n")
+        #expect(automatic.first?.candidates.first?.text == " quick")
+        #expect(try final(automatic).candidates == final(manual).candidates)
+        #expect(toy.context.decodeCalls == direct.context.decodeCalls)
+    }
+
+    @Test func anAutomaticTieWaitsOneUpdateAndKeepsTheSearch() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the ")
+        request.bias = TokenBias(followers: ["the": ["lazy": 1]], strength: 1.4)
+        let direct = await toy.settle(request)
+        let other = await ToyEngine.make()
+        let stream = other.engine.suggestions(for: request, automaticStart: true)
+        var updates: [SuggestionUpdate] = []
+        while let unit = await other.engine.runUnit() {
+            updates += unit.publications.filter { $0.request == stream.id }.map(\.update)
+        }
+        #expect(updates.first?.candidates.first?.text != direct.first?.candidates.first?.text)
+        #expect(try final(updates).candidates == final(direct).candidates)
+        #expect(other.context.decodeCalls == toy.context.decodeCalls)
+        var typed = CompletionRequest.toy("i saw the q")
+        typed.bias = request.bias
+        let followed = try final(await other.settle(typed))
+        #expect(followed.reused)
+    }
+
+    @Test func settledStartsAndEditsAreImmediate() {
+        let words = ["quick", "slow"].map { Candidate(text: $0, score: -2) }
+        #expect(Scheduler.isTied(in: words, for: .toy("i saw the ")))
+        #expect(!Scheduler.isTied(in: words, for: .toy("i saw the q")))
+        #expect(!Scheduler.isTied(in: words, for: .toy("i saw the ", after: " fox")))
+        let same = ["quick brown", "quick red"].map { Candidate(text: $0, score: -2) }
+        #expect(!Scheduler.isTied(in: same, for: .toy("i saw the ")))
+        let clear = [Candidate(text: "quick", score: -1), Candidate(text: "slow", score: -3)]
+        #expect(!Scheduler.isTied(in: clear, for: .toy("i saw the ")))
+    }
+
+    @Test func aLocalSpellingCanConfirmTheLeadingTokenBeforeTheNextDecode() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the qui")
+        request.localSuffix = "ck"
+        _ = toy.engine.suggestions(for: request)
+        let first = try #require(await toy.engine.runUnit())
+        #expect(first.publications.first?.update.candidates.first?.text == "ck")
+        let other = await ToyEngine.make()
+        request.localSuffix = "et"
+        _ = other.engine.suggestions(for: request)
+        let conflicting = try #require(await other.engine.runUnit())
+        #expect(conflicting.publications.isEmpty)
+    }
+
+    @Test func completeCJKTokenCanShowWithoutWaitingForAnotherDecode() async throws {
+        let toy = await ToyEngine.make()
+        _ = toy.engine.suggestions(for: .toy("city "), automaticStart: true)
+        let first = try #require(await toy.engine.runUnit())
+        #expect(first.publications.first?.update.candidates.first?.text == "東京")
+        #expect(toy.context.decodeCalls == 1)
+        let middle = await ToyEngine.make()
+        _ = middle.engine.suggestions(for: .toy("city ", after: "駅"), automaticStart: true)
+        let pending = try #require(await middle.engine.runUnit())
+        #expect(pending.publications.isEmpty)
+    }
+
+    @Test func specificPhraseWinsOverCommonFollower() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the ")
+        request.bias = TokenBias(followers: ["the": ["quick": 1], "saw the": ["lazy": 1]], strength: 3)
+        let result = try final(await toy.settle(request))
+        #expect(result.candidates.first?.text == "lazy dog.")
+    }
+
     private func final(_ updates: [SuggestionUpdate]) throws -> SuggestionUpdate {
         let last = try #require(updates.last)
         #expect(last.isFinal)

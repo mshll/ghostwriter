@@ -5,6 +5,7 @@ import os
 import Synchronization
 
 public struct ScreenContextOptions: Sendable, Hashable {
+    public var refresh = false
     public var allowOCR: Bool = true
     public var maxCharacters: Int = 2400
     public var ocrBelowAXCharacters: Int = 200
@@ -46,7 +47,7 @@ public actor ScreenContextProvider {
     public func text(for snapshot: FieldSnapshot, options: ScreenContextOptions) async -> String? {
         guard snapshot.app.pid != getpid() else { return nil }
         let entry: Entry
-        if let cached = cache[snapshot.id], ContinuousClock.now - cached.fetchedAt < Self.entryLifetime {
+        if !options.refresh, let cached = cache[snapshot.id], ContinuousClock.now - cached.fetchedAt < Self.entryLifetime {
             entry = cached
             if ContinuousClock.now - cached.fetchedAt > Self.freshness, scans[snapshot.id] == nil {
                 scans[snapshot.id] = Task { await scanAndStore(snapshot, options) }
@@ -58,20 +59,21 @@ public actor ScreenContextProvider {
             scans[snapshot.id] = task
             entry = await task.value
         }
-        let chunks = ocrChunks(for: snapshot, entry, at: .now) ?? entry.axChunks
+        let chunks = ocrChunks(for: snapshot, entry, options) ?? entry.axChunks
         return ScreenText.render(chunks, for: snapshot, maxCharacters: options.maxCharacters)
     }
 
     public func textAfterOCR(for snapshot: FieldSnapshot, options: ScreenContextOptions) async -> String? {
-        guard let window = cache[snapshot.id]?.window else { return nil }
+        guard options.allowOCR, let window = cache[snapshot.id]?.window else { return nil }
         if let pending = pendingOCR[window] { await pending.task.value }
-        guard let entry = cache[snapshot.id], let chunks = ocrChunks(for: snapshot, entry, at: .now) else { return nil }
+        guard let entry = cache[snapshot.id], let chunks = ocrChunks(for: snapshot, entry, options) else { return nil }
         return ScreenText.render(chunks, for: snapshot, maxCharacters: options.maxCharacters)
     }
 
-    private func ocrChunks(for snapshot: FieldSnapshot, _ entry: Entry, at now: ContinuousClock.Instant) -> [TextChunk]? {
-        guard let chunks = windowReads.chunks(of: entry.window, outside: snapshot.fieldFrame, at: now),
-              characters(chunks) > characters(entry.axChunks) else { return nil }
+    private func ocrChunks(for snapshot: FieldSnapshot, _ entry: Entry, _ options: ScreenContextOptions) -> [TextChunk]? {
+        guard options.allowOCR, let chunks = windowReads.chunks(
+            of: entry.window, outside: snapshot.fieldFrame, at: .now, since: options.refresh ? entry.fetchedAt : nil
+        ), characters(chunks) > characters(entry.axChunks) else { return nil }
         return chunks
     }
 
@@ -242,8 +244,11 @@ struct WindowReads {
 
     private var reads: [WindowKey: (chunks: [TextChunk], at: ContinuousClock.Instant)] = [:]
 
-    func chunks(of window: WindowKey, outside field: CGRect, at now: ContinuousClock.Instant) -> [TextChunk]? {
+    func chunks(
+        of window: WindowKey, outside field: CGRect, at now: ContinuousClock.Instant, since: ContinuousClock.Instant? = nil
+    ) -> [TextChunk]? {
         guard let read = reads[window], now - read.at < Self.lifetime else { return nil }
+        if let since, read.at < since { return nil }
         guard !field.isEmpty else { return read.chunks }
         return read.chunks.filter { !$0.frame.intersects(field) }
     }

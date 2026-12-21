@@ -53,6 +53,7 @@ public struct CompletionRequest: Sendable, Hashable {
     /// Full prompt; ends with the text before the caret minus `partialWord`.
     public var prompt: String
     public var partialWord: String
+    public var localSuffix: String?
     public var textAfter: String
     public var maxWords: Int
     public var mode: Mode
@@ -63,12 +64,13 @@ public struct CompletionRequest: Sendable, Hashable {
     public var stopStrings: [String]
 
     public init(
-        prompt: String, partialWord: String = "", textAfter: String = "", maxWords: Int,
+        prompt: String, partialWord: String = "", localSuffix: String? = nil, textAfter: String = "", maxWords: Int,
         mode: Mode = .inline, beams: Int = 6, topK: Int = 20, bias: TokenBias? = nil,
         tuning: SearchTuning = SearchTuning(), stopStrings: [String] = []
     ) {
         self.prompt = prompt
         self.partialWord = partialWord
+        self.localSuffix = localSuffix
         self.textAfter = textAfter
         self.maxWords = maxWords
         self.mode = mode

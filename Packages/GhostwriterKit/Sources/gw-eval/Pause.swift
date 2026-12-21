@@ -29,6 +29,7 @@ func simulatePause(_ options: Options, set: URL) async throws {
             print(result.id, "shown \(clip(result.completion, 30)) | first \(clip(result.firstShown, 30)) | final \(clip(result.finalBest, 30)) | replaced \(result.replaced)")
         }
     }
+    await harness.engine.unload()
     print("pause test: \(results.count) rows in \(format(milliseconds(since: start) / 1000)) s, \(options.pauseTyped) characters typed at \(format(1000 / interval)) per second, read \(format(options.pause, 0)) ms after the last")
     func line(_ members: [PauseResult]) -> String {
         func scores(_ text: KeyPath<PauseResult, String>) -> (first: Double, matched: Double) {
@@ -141,7 +142,9 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         nextRead = read
         await runUntil(read)
         visibleDrawn = true
-        let subscription = engine.suggestions(for: try harness.request(for: row, before: prefix + rawTail[..<typed].joined()))
+        let subscription = engine.suggestions(
+            for: try harness.request(for: row, before: prefix + rawTail[..<typed].joined()), automaticStart: visible.isEmpty
+        )
         requests[subscription.id] = typed
     }
     await runUntil(readAt)

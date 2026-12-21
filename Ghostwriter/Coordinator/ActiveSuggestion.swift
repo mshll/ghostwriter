@@ -38,7 +38,7 @@ struct ActiveSuggestion: Equatable {
         guard !typed.isEmpty else {
             return ActiveSuggestion(fieldID: fieldID, anchor: textBefore, candidates: full, kind: kind, isDrawn: isDrawn)
         }
-        let advances = full.compactMap { ShownSuggestion.advance($0, by: typed) }
+        let advances = full.compactMap { ShownSuggestion.advance($0, by: typed, isDraft: kind == .draft) }
         guard let first = advances.first else { return nil }
         return ActiveSuggestion(
             fieldID: fieldID,

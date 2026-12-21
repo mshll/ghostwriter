@@ -6,9 +6,10 @@ import Prompting
 import ScreenContext
 import os
 
-/// Context gathered once per focused field, so the prompt prefix stays byte-stable while the user types.
+/// Context held stable while the user types a draft.
 struct SessionContext: Sendable {
     var examples: [String] = []
+    var erasureCount = 0
     var screenText: String?
     var clipboard: String?
     var recentWindow: PromptContext.RecentWindow?
@@ -33,7 +34,7 @@ struct ContextRequest {
 
     init(
         snapshot: FieldSnapshot, exampleLimit: Int, includeScreen: Bool, includeRecentWindow: Bool, allowOCR: Bool,
-        clipboard: String?, sessionKey: String?
+        clipboard: String?, sessionKey: String?, refreshScreen: Bool = false
     ) {
         self.snapshot = snapshot
         self.exampleLimit = exampleLimit
@@ -43,6 +44,7 @@ struct ContextRequest {
         self.sessionKey = sessionKey
         screenOptions = ScreenContextOptions()
         screenOptions.allowOCR = allowOCR
+        screenOptions.refresh = refreshScreen
         screenOptions.language = LanguageDetector.language(ofTextBefore: snapshot.textBefore)
             ?? snapshot.language
     }
@@ -57,9 +59,11 @@ struct ContextRequest {
         async let screenText: String? = includeScreen ? Self.screenText(for: snapshot, options: options, screen: screen) : nil
         async let recentWindow = includeRecentWindow
             ? Self.recentWindow(typingIn: snapshot.app.pid, from: recentWindows, builder: builder) : nil
+        let erasureCount = memory?.erasureCount ?? 0
         let examples = await Self.examples(for: snapshot, limit: exampleLimit, excluding: sessionKey, memory: memory)
         return SessionContext(
             examples: examples,
+            erasureCount: erasureCount,
             screenText: await screenText,
             clipboard: clipboard,
             recentWindow: await recentWindow,

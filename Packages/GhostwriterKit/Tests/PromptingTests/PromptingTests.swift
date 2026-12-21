@@ -21,6 +21,23 @@ let englishParagraph = """
     """
 
 @Suite struct Layout {
+    @Test func localSpellingMustBeUnambiguousAndFromTheActiveContext() {
+        let builder = makeBuilder()
+        var context = PromptContext(appName: "Editor", examples: ["Hello Marina"], clipboard: "Marion", textBefore: "Ask Mar")
+        #expect(builder.build(context).localSuffix == nil)
+        context.screenText = "Waiting for Mariana."
+        #expect(builder.build(context).localSuffix == "iana")
+        context.textAfter = " to review"
+        #expect(builder.build(context).localSuffix == nil)
+        context.textAfter = ""
+        context.textBefore = "Marco may know. Ask Mar"
+        #expect(builder.build(context).localSuffix == nil)
+        context.textBefore = "Open the catalog. Search the cat"
+        #expect(builder.build(context).localSuffix == nil)
+        context.screenText = "Search the catalog"
+        #expect(builder.build(context).localSuffix == "alog")
+    }
+
     @Test func sectionsRunFromStableToVolatile() throws {
         let context = PromptContext(
             instructions: "Keep it short.", userName: "Sam", appName: "Mail", fieldKind: .email,

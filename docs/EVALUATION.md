@@ -17,6 +17,7 @@ Always use `-c release`: debug builds are several times slower.
 | Flag | Measures |
 |---|---|
 | (none) | One suggestion per row: exact next word, accepted words, latency |
+| `--first-shown` | Score the first nonempty batch for automatic typing, including waits for an unfinished leading word or close alternatives after a space. A row with no suggestions counts as a miss. |
 | `--score` | Bits per character of the real continuation. Compares models directly; lower is better. |
 | `--typing` | Types each row and accepts matching suggestions: keystrokes saved. Add `--typing-speed 6 --engine continuous` to run on a clock, as in the app. |
 | `--typos <set>` | Typo correction on word rows, for the spell checker alone and with the model judge at several margins. Reports precision, recall, false flags and latency. |
@@ -26,7 +27,11 @@ Always use `-c release`: debug builds are several times slower.
 
 `--typing --engine continuous` prints the median and 95th percentile time of an engine unit (`unit50`, `unit95`); the default mode prints the time of the mid-line rerank. `--midline-candidates`, `--midline-tokens` and `--midline-beams` change how the mid-line rerank works; `gw-eval --help` lists them.
 
+The replay drops punctuation-only remainders when typing through suggestions, as the app does. `wait50` and `wait95` measure gaps until a suggestion appears, including gaps cut short at the end of a passage. `ready100` counts keystrokes with a suggestion already visible or a gap of at most 100 ms. It does not check whether that suggestion matches the reference.
+
 `gw-eval --help` lists every option. `--json out.json` saves each row's result.
+
+In the default and `--first-shown` reports, `candidateScores` lists the scores for the first suggestion and its alternatives in order. Scores are ranking values, not probabilities. `firstMatchingRank` is 1 when the top suggestion matches the next word, greater than 1 when an alternative matches first, and absent when no candidate matches or no reference text was supplied in `truth`.
 
 ## Sets
 
@@ -67,7 +72,7 @@ The script splits your recorded writing by date. The older sessions become `hist
 gw-eval --score --set eval/data/history/test.jsonl --history eval/data/history/history.jsonl
 ```
 
-With `--history`, each request gets examples and word bias as in the app at the default personalization strength.
+With `--history`, each request gets examples and word bias as in the app at the default personalization strength. Repeated phrases use the two preceding words when available, then fall back to one. Reports can contain text from the set and personal predictions. Keep them private.
 
 | Flag | Default | Changes |
 |---|---|---|
