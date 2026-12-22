@@ -72,7 +72,7 @@ The script splits your recorded writing by date. The older sessions become `hist
 gw-eval --score --set eval/data/history/test.jsonl --history eval/data/history/history.jsonl
 ```
 
-With `--history`, each request gets examples and word bias as in the app at the default personalization strength. Repeated phrases use the two preceding words when available, then fall back to one. Reports can contain text from the set and personal predictions. Keep them private.
+With `--history`, each request gets examples and word bias as in the app at the default personalization strength. Repeated phrases use the two preceding words when available, then fall back to one. With `--progressive`, the set's own sessions join the history as the replay reaches later ones, as in real use. Reports can contain text from the set and personal predictions. Keep them private.
 
 | Flag | Default | Changes |
 |---|---|---|

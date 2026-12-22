@@ -99,6 +99,7 @@ struct Harness {
 
     func request(for row: Row, before: String, screenText: String? = nil) throws -> CompletionRequest {
         let after = row.after ?? ""
+        try personalization?.advance(to: row)
         let built = builder.build(PromptContext(
             appName: row.app ?? "TextEdit", domain: row.domain, fieldKind: FieldKind(rawValue: row.kind ?? "") ?? .unknown,
             fieldLabel: row.label, now: fixedNow, examples: try personalization?.examples(for: row) ?? [],
