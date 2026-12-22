@@ -47,6 +47,7 @@ struct Options {
     var swapAt = 2
     var readLag = 0.0
     var finalOnly = false
+    var wordKeyOnly = false
     var pause = 1500.0
     var pauseTyped = 6
     var history: URL?
@@ -79,6 +80,7 @@ struct Options {
                        [--engine continuous|economy|oneshot]   (clocked keystrokes through the engine's suggestion stream)
                        [--read-lag <ms>]   (with --engine continuous|economy: typed text reaches the engine, and new suggestions the screen, at the field read)
                        [--final-only]   (show only finished searches, none of the text streamed before)
+                       [--word-key-only]   (with --engine: accept one word per key press, never the whole suggestion)
                gw-eval --typing --foundation --set <jsonl> [--limit N] [--verbose]   (the same with Apple's on-device model)
                gw-eval --pause <ms> --set <jsonl> [--pause-typed N (6)] [--typing-speed N] [--read-lag <ms>] [--final-only] [--json out.json]
                        (pause test: type the last N characters of each row's text, wait, take the suggestion shown)
@@ -182,6 +184,7 @@ struct Options {
                 options.engineMode = mode
             case "--foundation": options.backend = .foundation
             case "--final-only": options.finalOnly = true
+            case "--word-key-only": options.wordKeyOnly = true
             case "--pause":
                 let x: Double = try number(flag)
                 guard x >= 0 else { throw UsageError("--pause must be 0 or more") }

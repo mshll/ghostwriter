@@ -245,7 +245,7 @@ private struct ClockedRow {
             var accepted: String?
             if let best = visible.first?.shown {
                 let chunk = WordSplitter.nextChunk(of: best, includeTrailingSpace: false, includeTrailingPunctuation: true)
-                accepted = remaining.hasPrefix(best) ? best : !chunk.isEmpty && remaining.hasPrefix(chunk) ? chunk : nil
+                accepted = remaining.hasPrefix(best) && !harness.options.wordKeyOnly ? best : !chunk.isEmpty && remaining.hasPrefix(chunk) ? chunk : nil
             }
             result.keystrokes += 1
             let shownLength = visible.first?.shown.count ?? 0

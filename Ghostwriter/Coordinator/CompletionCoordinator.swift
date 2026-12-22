@@ -1053,7 +1053,7 @@ final class CompletionCoordinator {
             hideSuggestion()
             return
         }
-        if next.kind == .completion, suggestion?.isDrawn != true {
+        if next.kind == .completion, !next.isRest, suggestion?.isDrawn != true {
             suggestionUsed = false
             recordSuggestion(.shown, bundleID: snapshot.app.bundleID)
         }
