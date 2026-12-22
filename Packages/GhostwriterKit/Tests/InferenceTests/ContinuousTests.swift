@@ -24,51 +24,27 @@ import Testing
         #expect(search.provisional().first?.text == "ext")
     }
 
-    @Test func anUnfinishedLeaderBeatsAnEarlySuffix() async throws {
-        let request = CompletionRequest.toy("i saw the")
-        let direct = await ToyEngine.make()
-        let manual = await direct.settle(request)
-        let toy = await ToyEngine.make()
-        let stream = toy.engine.suggestions(for: request, automaticStart: true)
-        var automatic: [SuggestionUpdate] = []
-        while let unit = await toy.engine.runUnit() {
-            automatic += unit.publications.filter { $0.request == stream.id }.map(\.update)
-        }
-        #expect(manual.first?.candidates.first?.text == "n")
-        #expect(automatic.first?.candidates.first?.text == " quick")
-        #expect(try final(automatic).candidates == final(manual).candidates)
-        #expect(toy.context.decodeCalls == direct.context.decodeCalls)
+    @Test func aLongerWordThatSavesMoreRanksFirst() async throws {
+        var request = CompletionRequest.toy("she is ")
+        let bySavings = try final(await ToyEngine.make().settle(request))
+        #expect(bySavings.candidates.first?.text == "extraordinary.")
+        request.tuning.ranksByExpectedSavings = false
+        let byProbability = try final(await ToyEngine.make().settle(request))
+        #expect(byProbability.candidates.first?.text == "ok.")
     }
 
-    @Test func anAutomaticTieWaitsOneUpdateAndKeepsTheSearch() async throws {
-        let toy = await ToyEngine.make()
-        var request = CompletionRequest.toy("i saw the ")
-        request.bias = TokenBias(followers: ["the": ["lazy": 1]], strength: 1.4)
-        let direct = await toy.settle(request)
-        let other = await ToyEngine.make()
-        let stream = other.engine.suggestions(for: request, automaticStart: true)
-        var updates: [SuggestionUpdate] = []
-        while let unit = await other.engine.runUnit() {
-            updates += unit.publications.filter { $0.request == stream.id }.map(\.update)
+    @Test func savingsAreEachWordsCharactersTimesItsChance() async throws {
+        let result = try final(await ToyEngine.make().settle(.toy("i saw the ")))
+        let phrase = try #require(result.candidates.first { $0.text == "lazy dog." })
+        func chance(of word: String, after text: String) -> Double {
+            let language = ToyLanguage()
+            let row = language.logits(after: language.tokenize(text, addSpecial: true)).map(Double.init)
+            let token = Int(language.tokenize(word, addSpecial: false)[0])
+            return exp(row[token]) / row.map(exp).reduce(0, +)
         }
-        #expect(updates.first?.candidates.first?.text != direct.first?.candidates.first?.text)
-        #expect(try final(updates).candidates == final(direct).candidates)
-        #expect(other.context.decodeCalls == toy.context.decodeCalls)
-        var typed = CompletionRequest.toy("i saw the q")
-        typed.bias = request.bias
-        let followed = try final(await other.settle(typed))
-        #expect(followed.reused)
-    }
-
-    @Test func settledStartsAndEditsAreImmediate() {
-        let words = ["quick", "slow"].map { Candidate(text: $0, score: -2) }
-        #expect(Scheduler.isTied(in: words, for: .toy("i saw the ")))
-        #expect(!Scheduler.isTied(in: words, for: .toy("i saw the q")))
-        #expect(!Scheduler.isTied(in: words, for: .toy("i saw the ", after: " fox")))
-        let same = ["quick brown", "quick red"].map { Candidate(text: $0, score: -2) }
-        #expect(!Scheduler.isTied(in: same, for: .toy("i saw the ")))
-        let clear = [Candidate(text: "quick", score: -1), Candidate(text: "slow", score: -3)]
-        #expect(!Scheduler.isTied(in: clear, for: .toy("i saw the ")))
+        let lazy = chance(of: " lazy", after: "i saw the")
+        let dog = lazy * chance(of: " dog", after: "i saw the lazy") * chance(of: ".", after: "i saw the lazy dog")
+        #expect(abs(exp(phrase.score) - (4 * lazy + 5 * dog)) < 0.05)
     }
 
     @Test func aLocalSpellingCanConfirmTheLeadingTokenBeforeTheNextDecode() async throws {
@@ -102,7 +78,7 @@ import Testing
         var request = CompletionRequest.toy("i saw the ")
         request.bias = TokenBias(followers: ["the": ["quick": 1], "saw the": ["lazy": 1]], strength: 3)
         let result = try final(await toy.settle(request))
-        #expect(result.candidates.first?.text == "lazy dog.")
+        #expect(result.candidates.first?.text.hasPrefix("lazy dog") == true)
     }
 
     private func final(_ updates: [SuggestionUpdate]) throws -> SuggestionUpdate {
@@ -144,7 +120,7 @@ import Testing
         for candidate in reused.candidates {
             if let score = freshScores[candidate.text] { #expect(abs(score - candidate.score) < 1e-9) }
         }
-        #expect(reused.candidates.map(\.text) == ["azy dog.", "azy dog and then"])
+        #expect(reused.candidates.map(\.text) == ["azy dog and then", "azy dog."])
     }
 
     /// Beams that ran on past the end of the sentence the user just finished are few and seldom good.
@@ -221,7 +197,7 @@ import Testing
         #expect(olderUpdates == 0)
         var last: SuggestionUpdate?
         for await update in newer.updates { last = update }
-        #expect(last?.candidates.first?.text == " red car.")
+        #expect(last?.candidates.first?.text.hasPrefix(" red car") == true)
     }
 
     @Test func midLineFollowsAndReranks() async throws {

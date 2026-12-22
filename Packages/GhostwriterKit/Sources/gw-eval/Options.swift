@@ -241,7 +241,10 @@ struct Options {
                 overrides.append { $0.narrowedStopProbability = x }
             case "--early-stop":
                 let x: Double = try number(flag)
-                overrides.append { $0.earlyStopMargin = x < 0 ? nil : x }
+                overrides.append {
+                    $0.earlyStopMargin = x < 0 ? nil : x
+                    $0.lineEndEarlyStopMargin = $0.earlyStopMargin
+                }
             case "--no-echo-guard":
                 overrides.append { $0.blocksEchoes = false }
             case "--midline-candidates":
@@ -295,7 +298,7 @@ struct UsageError: Error {
 }
 
 enum Variant {
-    static let names = ["default", "sum", "mean", "wide", "narrowed", "confidence", "exhaustive"]
+    static let names = ["default", "sum", "mean", "wide", "narrowed", "confidence", "exhaustive", "likeliest"]
 
     static func tuning(named name: String) -> SearchTuning? {
         var tuning = SearchTuning()
@@ -306,7 +309,12 @@ enum Variant {
         case "wide": tuning.midLineConfidenceRatio = 0
         case "narrowed": tuning.narrowAfterSteps = 2
         case "confidence": tuning.confidenceRatio = 0.7
-        case "exhaustive": tuning.earlyStopMargin = nil
+        case "exhaustive":
+            tuning.earlyStopMargin = nil
+            tuning.lineEndEarlyStopMargin = nil
+        case "likeliest":
+            tuning.ranksByExpectedSavings = false
+            tuning.lineEndEarlyStopMargin = 0
         default: return nil
         }
         return tuning

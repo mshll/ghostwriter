@@ -31,6 +31,9 @@ struct ToyLanguage {
         "said": [("hi", 6)],
         "hi": [(".", 6)],
         "city": [("東京", 6)],
+        "is": [("ok", 5), ("extraordinary", 4)],
+        "ok": [(".", 6)],
+        "extraordinary": [(".", 6)],
     ]
     static let space = "<space>"
 

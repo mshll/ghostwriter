@@ -68,6 +68,8 @@ When the text before the caret is longer than its budget (350 tokens), its start
 
 For a partial word, the engine looks up matching tokens in the sorted vocabulary before ranking them. A token can complete the typed prefix or cover just the start of it. This lets the model find a match even when its most likely words all start with different letters.
 
+**Ranking.** At the end of a line, the first suggestion is the one expected to save the most typing. Its value is the sum, over its words, of the word's characters times the probability that the text up to the end of that word comes next. So a long word can come before a slightly more likely short one, and an unlikely ending adds little instead of pulling the whole phrase down. The search goes on past the first complete phrase until the best one is ahead of every unfinished beam by a margin of 1 in length-normalized score. In the middle of a line, candidates are ranked against the text after the caret instead (see Mid-line).
+
 **Units.** The engine works in small units: one chunk of prompt (128 tokens) or one beam step (one batched decode for all live beams). Requests go into a mailbox that holds only the newest one. Between units, the engine takes the newest request. A key press therefore reaches the engine within one unit, about 20 to 40 ms, and no decode is stopped half done.
 
 **Following your typing.** When the new text is the old text plus the characters you typed, the engine does not start again. It drops the beams that do not start with the typed characters and continues the others. Suggestions that still fit show at once, with no decode. Any other change (a deletion, a caret move, another field) starts a new search; the cached prompt is kept up to the first change. So does typed text that ends a sentence: the few beams that ran on past it seldom make a good next sentence, and a new search can also find that nothing should follow.
@@ -80,7 +82,7 @@ For a partial word, the engine looks up matching tokens in the sorted vocabulary
 
 At line end, a leading token that ends in a Chinese or Japanese character can appear on the first automatic update. When you type through a suggestion and only punctuation or spaces remain, the suggestion releases Tab. Drafts and unfinished Korean syllables keep their remaining text.
 
-At line end, the first automatic suggestion can wait one update if an unfinished beam outranks every ready candidate. This keeps a short suffix from taking the place of a more likely word. The same limit applies after a space if the two best ready candidates have different first words and their scores differ by less than 0.1. The final result always goes through. Manual requests, continuations after acceptance and visible suggestions skip the wait. A shown suggestion grows while the search continues. Alternatives stay available if the next letters match one of them.
+A suggestion shows as soon as its first word is known. A shown suggestion grows while the search continues. Alternatives stay available if the next letters match one of them.
 
 **Mid-line.** In the middle of a line, a candidate must fit the text after the caret. Each candidate is scored together with the first token after the caret, and must score better than inserting nothing. These scores are decoded in the same batch as the next beam step. The search keeps 4 beams instead of 6 here: a decode of up to 8 tokens takes about 40 ms, and one of 9 or more takes 70 ms or more (`gw-eval --decode-curve`), so fewer beams and shorter scores keep more steps under that limit.
 

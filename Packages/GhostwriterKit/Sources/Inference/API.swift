@@ -28,13 +28,18 @@ public struct LoadedModelInfo: Sendable, Hashable {
 /// Beam-search knobs; defaults come from gw-eval runs.
 public struct SearchTuning: Sendable, Hashable {
     public var lengthPenalty: Double = 0.7
+    /// Orders line-end suggestions by the characters each is expected to save instead of by length-normalized probability.
+    public var ranksByExpectedSavings = true
     public var probabilityFloor: Double = 0.05
     public var confidenceRatio: Double = 0
     public var midLineConfidenceRatio: Double = 0.7
     public var narrowAfterSteps: Int?
     public var narrowedStopProbability: Double = 0.3
     public var maxCandidates: Int = 6
+    /// How far the best finished score must be ahead of the best live one to end the search; nil runs it to the word limit.
     public var earlyStopMargin: Double? = 0
+    /// The margin at line end, where a longer phrase can still save more.
+    public var lineEndEarlyStopMargin: Double? = 1
     public var midLineContextTokens: Int = 1
     public var blocksEchoes: Bool = true
     public var midLineCandidates: Int = 3

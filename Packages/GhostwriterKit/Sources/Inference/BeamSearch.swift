@@ -130,7 +130,8 @@ final class BeamSearch {
 
     var isDone: Bool {
         guard !pending.isEmpty else { return true }
-        guard let margin = request.tuning.earlyStopMargin, let bestFinished = finished.map({ score($0.path) }).max(),
+        let margin = isLineEnd ? request.tuning.lineEndEarlyStopMargin : request.tuning.earlyStopMargin
+        guard let margin, let bestFinished = finished.map({ score($0.path) }).max(),
               let bestLive = pending.map({ score($0.path) }).max() else { return false }
         return bestFinished >= bestLive + margin
     }
@@ -238,21 +239,7 @@ final class BeamSearch {
     }
 
     func ranked() -> [Candidate] {
-        let limit = min(max(request.tuning.maxCandidates, 1), session.maxBeams - 1)
-        let scored = finished.compactMap { entry in text(of: entry).map { ($0, score(entry.path)) } }.sorted { $0.1 > $1.1 }
-        var seen = Set<String>()
-        var result: [Candidate] = []
-        for (text, score) in scored where seen.insert(text).inserted {
-            result.append(Candidate(text: text, score: score))
-            if result.count == limit { break }
-        }
-        return result
-    }
-
-    /// A shorter alternative can reach a word boundary before the best beam.
-    func hasStrongerBeam(than candidate: Candidate) -> Bool {
-        guard let leader = pending.first else { return false }
-        return score(leader.path) > candidate.score
+        best(of: finished.compactMap { entry in text(of: entry).map { appraised($0, path: entry.path) } })
     }
 
     var leaderEndsInCJK: Bool {
@@ -261,16 +248,20 @@ final class BeamSearch {
     }
 
     func provisional() -> [Candidate] {
-        var scored = finished.compactMap { entry in text(of: entry).map { ($0, score(entry.path)) } }
+        var candidates = finished.compactMap { entry in text(of: entry).map { appraised($0, path: entry.path) } }
         for (index, beam) in pending.enumerated() {
             let raw = text(of: beam)
             let confirmed = index == 0 && raw == request.localSuffix
             let text = confirmed ? raw : TextRules.trimmingTrailingWhitespace(TextRules.trimmingPartialWord(raw))
-            if TextRules.hasWordCharacter(text) { scored.append((text, score(beam.path))) }
+            if TextRules.hasWordCharacter(text) { candidates.append(appraised(text, path: beam.path)) }
         }
+        return best(of: candidates)
+    }
+
+    private func best(of candidates: [Candidate]) -> [Candidate] {
         let limit = min(max(request.tuning.maxCandidates, 1), session.maxBeams - 1)
         var seen = Set<String>()
-        return scored.sorted { $0.1 > $1.1 }.filter { seen.insert($0.0).inserted }.prefix(limit).map { Candidate(text: $0.0, score: $0.1) }
+        return Array(candidates.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }.prefix(limit))
     }
 
     // MARK: Selection
@@ -525,6 +516,35 @@ final class BeamSearch {
             tokens -= 1
         }
         return LogitMath.normalizedScore(logprob: logprob, tokens: tokens, lengthPenalty: lengthPenalty)
+    }
+
+    private var isLineEnd: Bool { inline && request.textAfter.isEmpty }
+
+    private func appraised(_ text: String, path: ScoredPath) -> Candidate {
+        let bySavings = isLineEnd && request.tuning.ranksByExpectedSavings
+        return Candidate(text: text, score: bySavings ? log(expectedSavings(path, of: Array(text.utf8))) : score(path))
+    }
+
+    /// Each word's characters times the probability that the text up to the end of that word is what comes next.
+    private func expectedSavings(_ path: ScoredPath, of text: [UInt8]) -> Double {
+        var savings = 0.0
+        var logprob = 0.0
+        var characters = 0
+        var start = 0
+        for (end, tokenLogprob) in zip(path.ends, path.logprobs) {
+            let isTyped = end <= anchor
+            let end = min(end - required.count, text.count)
+            if start < end, text[start] == Self.space {
+                savings += exp(logprob) * Double(characters)
+                characters = 0
+            }
+            if !isTyped { logprob += tokenLogprob }
+            guard end > start else { continue }
+            characters += text[start..<end].count { $0 & 0xC0 != 0x80 }
+            start = end
+            if start == text.count { break }
+        }
+        return savings + exp(logprob) * Double(characters)
     }
 
     private func text(of finished: FinishedText) -> String? {

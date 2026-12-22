@@ -17,7 +17,7 @@ Always use `-c release`: debug builds are several times slower.
 | Flag | Measures |
 |---|---|
 | (none) | One suggestion per row: exact next word, accepted words, latency |
-| `--first-shown` | Score the first nonempty batch for automatic typing, including waits for an unfinished leading word or close alternatives after a space. A row with no suggestions counts as a miss. |
+| `--first-shown` | Score the first nonempty batch for automatic typing. A row with no suggestions counts as a miss. |
 | `--score` | Bits per character of the real continuation. Compares models directly; lower is better. |
 | `--typing` | Types each row and accepts matching suggestions: keystrokes saved. Add `--typing-speed 6 --engine continuous` to run on a clock, as in the app. |
 | `--typos <set>` | Typo correction on word rows, for the spell checker alone and with the model judge at several margins. Reports precision, recall, false flags and latency. |
@@ -31,7 +31,7 @@ The replay drops punctuation-only remainders when typing through suggestions, as
 
 `gw-eval --help` lists every option. `--json out.json` saves each row's result.
 
-In the default and `--first-shown` reports, `candidateScores` lists the scores for the first suggestion and its alternatives in order. Scores are ranking values, not probabilities. `firstMatchingRank` is 1 when the top suggestion matches the next word, greater than 1 when an alternative matches first, and absent when no candidate matches or no reference text was supplied in `truth`.
+In the default and `--first-shown` reports, `candidateScores` lists the scores for the first suggestion and its alternatives in order. At line end a score is the logarithm of the characters the suggestion is expected to save. `firstMatchingRank` is 1 when the top suggestion matches the next word, greater than 1 when an alternative matches first, and absent when no candidate matches or no reference text was supplied in `truth`.
 
 ## Sets
 
