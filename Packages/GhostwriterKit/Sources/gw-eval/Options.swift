@@ -64,7 +64,7 @@ struct Options {
 
     static let usage = """
         usage: gw-eval --set <jsonl> [--model <gguf>] [--variant <name>] [--beams N] [--top-k N] [--max-words N (inline: medium length, draft: 80)]
-                       [--length-penalty X] [--floor X] [--confidence X] [--midline-confidence X] [--early-stop X] [--narrow-after N] [--narrow-stop P]
+                       [--length-penalty X] [--floor X] [--confidence X] [--midline-confidence X] [--early-stop X] [--unsure-chance P] [--stop-lookahead X] [--narrow-after N] [--narrow-stop P]
                        [--midline-bonus X] [--midline-margin X] [--midline-tokens N] [--midline-candidates N] [--no-echo-guard]
                        [--midline-beams N (0: as --beams)]
                        [--limit N] [--no-warm] [--no-after-section] [--no-screen] [--reverse-screen] [--screen-tokens N] [--total-tokens N] [--before-slack N] [--prompt standard|bare|no-preamble|no-environment] [--no-stop-strings] [--mode inline|draft] [--verbose] [--json out.json]
@@ -243,10 +243,13 @@ struct Options {
                 overrides.append { $0.narrowedStopProbability = x }
             case "--early-stop":
                 let x: Double = try number(flag)
-                overrides.append {
-                    $0.earlyStopMargin = x < 0 ? nil : x
-                    $0.lineEndEarlyStopMargin = $0.earlyStopMargin
-                }
+                overrides.append { $0.earlyStopMargin = x < 0 ? nil : x }
+            case "--unsure-chance":
+                let x: Double = try number(flag)
+                overrides.append { $0.unsureChance = x }
+            case "--stop-lookahead":
+                let x: Double = try number(flag)
+                overrides.append { $0.lineEndLookahead = x < 0 ? nil : x }
             case "--no-echo-guard":
                 overrides.append { $0.blocksEchoes = false }
             case "--midline-candidates":
@@ -278,6 +281,7 @@ struct Options {
         options.maxWords = maxWords ?? (options.draft ? Self.draftWords : CompletionLength.medium.maxWords)
         guard let tuning = Variant.tuning(named: options.variant) else { throw UsageError("unknown variant \(options.variant)") }
         options.tuning = tuning
+        if let length = CompletionLength(rawValue: options.maxWords) { options.tuning.unsureChance = length.unsureChance }
         for override in overrides { override(&options.tuning) }
         guard options.set != nil || options.download != nil else { throw UsageError("--set is required") }
         let personalizing = ["--progressive", "--examples", "--bias-strength", "--same-app-boost", "--recency-boost"]
@@ -315,10 +319,9 @@ enum Variant {
         case "confidence": tuning.confidenceRatio = 0.7
         case "exhaustive":
             tuning.earlyStopMargin = nil
-            tuning.lineEndEarlyStopMargin = nil
+            tuning.lineEndLookahead = nil
         case "likeliest":
             tuning.ranksByExpectedSavings = false
-            tuning.lineEndEarlyStopMargin = 0
         default: return nil
         }
         return tuning

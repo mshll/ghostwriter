@@ -38,8 +38,11 @@ public struct SearchTuning: Sendable, Hashable {
     public var maxCandidates: Int = 6
     /// How far the best finished score must be ahead of the best live one to end the search; nil runs it to the word limit.
     public var earlyStopMargin: Double? = 0
-    /// The margin at line end, where a longer phrase can still save more.
-    public var lineEndEarlyStopMargin: Double? = 1
+    /// At line end, a word less likely than this, given the words before it, waits to show until they are accepted or typed.
+    public var unsureChance: Double = CompletionLength.medium.unsureChance
+    /// At line end, the characters a live beam that is still sure is taken to add if its text so far is right. The
+    /// search ends when no live beam can then pass the best suggestion; nil runs it to the word limit.
+    public var lineEndLookahead: Double? = 3
     public var midLineContextTokens: Int = 1
     public var blocksEchoes: Bool = true
     public var midLineCandidates: Int = 3
@@ -101,10 +104,15 @@ public struct Candidate: Sendable, Hashable {
     /// Text to insert at the caret (excludes the already-typed partial word).
     public var text: String
     public var score: Double
+    /// See `Phrase.unsureStarts`.
+    public var unsureStarts: [Int]
 
-    public init(text: String, score: Double) {
+    public var phrase: Phrase { Phrase(text, unsureStarts: unsureStarts) }
+
+    public init(text: String, score: Double, unsureStarts: [Int] = []) {
         self.text = text
         self.score = score
+        self.unsureStarts = unsureStarts
     }
 }
 

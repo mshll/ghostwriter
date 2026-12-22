@@ -19,6 +19,9 @@ struct ClockedResult: Encodable {
     var wordsSeen: [Int] = []
     var acceptedWords: [Int] = []
     var acceptedInFull: [Bool] = []
+    /// At each accept that starts a shown phrase: the words showing and how many of them were right.
+    var wordsOffered: [Int] = []
+    var wordsRight: [Int] = []
     var waits: [Double] = []
     var censored: [Bool] = []
     var busy: Double
@@ -67,12 +70,14 @@ func simulateClocked(_ options: Options, set: URL, mode: EngineMode) async throw
             percent(ready100).leftPadded(8),
             percent(interval == nil ? nil : busy).leftPadded(7),
             percent(bad).leftPadded(6),
+            percent(Double(members.flatMap(\.wordsRight).reduce(0, +)) / Double(max(members.flatMap(\.wordsOffered).reduce(0, +), 1))).leftPadded(7),
+            percent(Double(members.flatMap { zip($0.wordsOffered, $0.wordsRight).filter { $0 == $1 } }.count) / Double(max(members.flatMap(\.wordsOffered).count, 1))).leftPadded(7),
             format(100 * Double(members.map(\.replaced).reduce(0, +)) / Double(max(keystrokes, 1)), 2).leftPadded(9),
             format(Metrics.percentile(units, 0.5), 1).leftPadded(8),
             format(Metrics.percentile(units, 0.95), 1).leftPadded(7),
         ].joined(separator: " ")
     }
-    let columns = " rows   saved  useful  words  single    gaps  wait50 wait95    late  ready100    busy    bad  flicker%  unit50 unit95"
+    let columns = " rows   saved  useful  words  single    gaps  wait50 wait95    late  ready100    busy    bad   right   whole  flicker%  unit50 unit95"
     printGroups("lang", results, key: \.lang, columns: columns, line: line)
     printGroups("kind", results, key: { $0.midLine ? "midline" : "lineend" }, columns: columns, line: line)
     if let json = options.json {
@@ -108,14 +113,17 @@ private struct ClockedRow {
         while await engine.runUnit() != nil {}
 
         var typed = 0
-        var visible: [String] = []
+        var visible: [Phrase] = []
         var visibleUsed = false
         var visibleFresh = false
         var visibleBad = false
         var visibleDrawn = false
+        /// The visible text was the unsure rest of a phrase until the last key, so the first update may still change it.
+        var restWasHidden = false
+        var offered = false
         let after = String((row.after ?? "").prefix { !$0.isNewline })
         func checkVisible() {
-            guard !visibleBad, let best = visible.first else { return }
+            guard !visibleBad, let best = visible.first?.shown else { return }
             if Metrics.isLonePunctuation(best) || (!after.isEmpty && Metrics.breaksLine(completion: best, after: after)) {
                 visibleBad = true
                 result.badShown += 1
@@ -147,7 +155,7 @@ private struct ClockedRow {
             if publication.update.isFinal, inFlight == publication.request { inFlight = nil }
             guard publication.update.isFinal || !harness.options.finalOnly else { return }
             let typedSince = String(target[issued.typed..<typed])
-            let candidates = advance(publication.update.candidates.map { folded($0.text) }, by: typedSince)
+            let candidates = advance(publication.update.candidates.map { folded($0.phrase) }, by: typedSince)
             if candidates.isEmpty {
                 if mode == .oneshot, visible.isEmpty, inFlight == nil, followUp || typed > issued.typed {
                     followUp = false
@@ -155,9 +163,10 @@ private struct ClockedRow {
                 }
                 return
             }
-            let drawn = time >= nextRead || (visibleDrawn && !visible.isEmpty)
+            let drawn = !restWasHidden && (time >= nextRead || (visibleDrawn && !visible.isEmpty))
+            restWasHidden = false
             let merged = ShownSuggestion.merge(shown: visible, drawn: drawn, update: candidates)
-            let replaces = drawn && visible.first.map { !merged[0].hasPrefix($0) } ?? false
+            let replaces = drawn && visible.first.map { !merged[0].shown.hasPrefix($0.shown) } ?? false
             if visible.isEmpty || replaces {
                 visibleDrawn = drawn
                 visibleFresh = true
@@ -172,7 +181,7 @@ private struct ClockedRow {
                     result.replacedMilliseconds.append(time - issued.at)
                 }
                 if publication.update.reused { result.shownReused += 1 }
-                result.words.append(Metrics.units(merged[0]).count)
+                result.words.append(Metrics.units(merged[0].shown).count)
                 result.acceptedWords.append(0)
                 result.acceptedInFull.append(false)
                 for opened in openWaits {
@@ -230,20 +239,28 @@ private struct ClockedRow {
 
             if visibleFresh {
                 visibleFresh = false
-                if let best = visible.first { result.wordsSeen.append(Metrics.units(best).count) }
+                if let best = visible.first?.shown { result.wordsSeen.append(Metrics.units(best).count) }
             }
             let remaining = String(target[typed...])
             var accepted: String?
-            if let best = visible.first {
+            if let best = visible.first?.shown {
                 let chunk = WordSplitter.nextChunk(of: best, includeTrailingSpace: false, includeTrailingPunctuation: true)
                 accepted = remaining.hasPrefix(best) ? best : !chunk.isEmpty && remaining.hasPrefix(chunk) ? chunk : nil
             }
             result.keystrokes += 1
+            let shownLength = visible.first?.shown.count ?? 0
+            let typedBefore = typed
             if let accepted {
                 let shown = result.words.count - 1
+                if !offered, let best = visible.first?.shown {
+                    let units = Metrics.units(best)
+                    result.wordsOffered.append(units.count)
+                    result.wordsRight.append(Metrics.commonPrefix(units, Metrics.units(remaining)))
+                }
+                offered = true
                 typed += accepted.count
                 result.acceptedWords[shown] += Metrics.units(accepted).count
-                if accepted == visible.first { result.acceptedInFull[shown] = true }
+                if accepted == visible.first?.text { result.acceptedInFull[shown] = true }
                 if !visibleUsed {
                     result.used += 1
                     visibleUsed = true
@@ -253,6 +270,8 @@ private struct ClockedRow {
                 typed += 1
                 visible = advance(visible, by: String(target[typed - 1]))
             }
+            restWasHidden = typed - typedBefore >= shownLength && !visible.isEmpty
+            if restWasHidden || visible.isEmpty { offered = false }
             let keystrokeTime = nextKeystroke
             nextKeystroke += interval ?? 0
             guard typed < target.count else { break }

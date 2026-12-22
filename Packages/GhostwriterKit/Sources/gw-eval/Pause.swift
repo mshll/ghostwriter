@@ -72,7 +72,7 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
     await engine.clearCache()
 
     var typed = 0
-    var visible: [String] = []
+    var visible: [Phrase] = []
     var visibleDrawn = false
     var nextRead = 0.0
     var requests: [Int: Int] = [:]
@@ -85,12 +85,12 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         guard let issuedTyped = requests[publication.request] else { return }
         let update = publication.update
         guard update.isFinal || !options.finalOnly else { return }
-        let candidates = advance(update.candidates.map { folded($0.text) }, by: tail[issuedTyped..<typed].joined())
-        if update.isFinal, issuedTyped == typedCount { result.finalBest = candidates.first ?? "" }
+        let candidates = advance(update.candidates.map { folded($0.phrase) }, by: tail[issuedTyped..<typed].joined())
+        if update.isFinal, issuedTyped == typedCount { result.finalBest = candidates.first?.shown ?? "" }
         guard !candidates.isEmpty else { return }
         let drawn = time >= nextRead || (visibleDrawn && !visible.isEmpty)
         let merged = ShownSuggestion.merge(shown: visible, drawn: drawn, update: candidates)
-        let replaces = drawn && visible.first.map { !merged[0].hasPrefix($0) } ?? false
+        let replaces = drawn && visible.first.map { !merged[0].shown.hasPrefix($0.shown) } ?? false
         if visible.isEmpty || replaces {
             visibleDrawn = drawn
             result.shown += 1
@@ -102,11 +102,11 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
                 }
             }
             if typed == typedCount, result.firstShownMilliseconds == nil {
-                result.firstShown = merged[0]
+                result.firstShown = merged[0].shown
                 result.firstShownMilliseconds = max(time, nextRead) - lastKey
             }
         } else if !drawn, typed == typedCount {
-            result.firstShown = merged[0]
+            result.firstShown = merged[0].shown
         }
         visible = merged
     }
@@ -134,7 +134,7 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         await runUntil(interval * Double(index))
         typed += 1
         visible = advance(visible, by: tail[typed - 1])
-        if result.firstShownMilliseconds == nil, typed == typedCount, let shown = visible.first {
+        if result.firstShownMilliseconds == nil, typed == typedCount, let shown = visible.first?.shown {
             result.firstShown = shown
             result.firstShownMilliseconds = 0
         }
@@ -148,7 +148,7 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         requests[subscription.id] = typed
     }
     await runUntil(readAt)
-    result.completion = visible.first ?? ""
+    result.completion = visible.first?.shown ?? ""
     while await engine.runUnit() != nil {}
     return result
 }

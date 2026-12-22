@@ -130,8 +130,10 @@ final class BeamSearch {
 
     var isDone: Bool {
         guard !pending.isEmpty else { return true }
-        let margin = isLineEnd ? request.tuning.lineEndEarlyStopMargin : request.tuning.earlyStopMargin
-        guard let margin, let bestFinished = finished.map({ score($0.path) }).max(),
+        if isLineEnd, request.tuning.ranksByExpectedSavings {
+            return request.tuning.lineEndLookahead.map(isSettled) ?? false
+        }
+        guard let margin = request.tuning.earlyStopMargin, let bestFinished = finished.map({ score($0.path) }).max(),
               let bestLive = pending.map({ score($0.path) }).max() else { return false }
         return bestFinished >= bestLive + margin
     }
@@ -239,7 +241,9 @@ final class BeamSearch {
     }
 
     func ranked() -> [Candidate] {
-        best(of: finished.compactMap { entry in text(of: entry).map { appraised($0, path: entry.path) } })
+        // A search that settled can still hold its best phrase in a live beam.
+        if isLineEnd, request.tuning.ranksByExpectedSavings { return provisional() }
+        return best(of: finished.compactMap { entry in text(of: entry).map { appraised($0, path: entry.path) } })
     }
 
     var leaderEndsInCJK: Bool {
@@ -520,23 +524,46 @@ final class BeamSearch {
 
     private var isLineEnd: Bool { inline && request.textAfter.isEmpty }
 
-    private func appraised(_ text: String, path: ScoredPath) -> Candidate {
-        let bySavings = isLineEnd && request.tuning.ranksByExpectedSavings
-        return Candidate(text: text, score: bySavings ? log(expectedSavings(path, of: Array(text.utf8))) : score(path))
+    private struct Word {
+        var end: Int
+        var characters: Int
+        /// The probability of the word given the words before it.
+        var chance: Double
     }
 
+    private func appraised(_ text: String, path: ScoredPath) -> Candidate {
+        guard isLineEnd, request.tuning.ranksByExpectedSavings else { return Candidate(text: text, score: score(path)) }
+        let bytes = Array(text.utf8)
+        let words = words(in: bytes, path: path)
+        let unsureStarts = zip(words, words.dropFirst()).filter { isUnsure($1) }.map {
+            String(decoding: bytes[..<$0.0.end], as: UTF8.self).count
+        }
+        return Candidate(text: text, score: log(expectedSavings(words)), unsureStarts: unsureStarts)
+    }
+
+    private func isUnsure(_ word: Word) -> Bool { word.chance < request.tuning.unsureChance }
+
     /// Each word's characters times the probability that the text up to the end of that word is what comes next.
-    private func expectedSavings(_ path: ScoredPath, of text: [UInt8]) -> Double {
-        var savings = 0.0
+    private func expectedSavings(_ words: [Word]) -> Double {
+        var chance = 1.0
+        return words.reduce(0) { savings, word in
+            chance *= word.chance
+            return savings + chance * Double(word.characters)
+        }
+    }
+
+    private func words(in text: [UInt8], path: ScoredPath) -> [Word] {
+        var words: [Word] = []
         var logprob = 0.0
         var characters = 0
         var start = 0
         for (end, tokenLogprob) in zip(path.ends, path.logprobs) {
             let isTyped = end <= anchor
             let end = min(end - required.count, text.count)
-            if start < end, text[start] == Self.space {
-                savings += exp(logprob) * Double(characters)
+            if start > 0, start < end, text[start] == Self.space {
+                words.append(Word(end: start, characters: characters, chance: exp(logprob)))
                 characters = 0
+                logprob = 0
             }
             if !isTyped { logprob += tokenLogprob }
             guard end > start else { continue }
@@ -544,7 +571,20 @@ final class BeamSearch {
             start = end
             if start == text.count { break }
         }
-        return savings + exp(logprob) * Double(characters)
+        return words + [Word(end: text.count, characters: characters, chance: exp(logprob))]
+    }
+
+    /// Whether what shows would stay the same if every live beam went on as well as `lookahead` characters more allow.
+    private func isSettled(lookahead: Double) -> Bool {
+        guard let best = provisional().first.map({ exp($0.score) }) else { return false }
+        return pending.allSatisfy { beam in
+            let text = text(of: beam)
+            guard TextRules.hasWordCharacter(text) else { return false }
+            let words = words(in: Array(text.utf8), path: beam.path)
+            let mayGrow = !words.dropFirst().contains(where: isUnsure)
+            let chance = words.reduce(1) { $0 * $1.chance }
+            return expectedSavings(words) + (mayGrow ? chance * lookahead : 0) <= best
+        }
     }
 
     private func text(of finished: FinishedText) -> String? {

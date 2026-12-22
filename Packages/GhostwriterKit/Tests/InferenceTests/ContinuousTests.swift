@@ -47,6 +47,34 @@ import Testing
         #expect(abs(exp(phrase.score) - (4 * lazy + 5 * dog)) < 0.05)
     }
 
+    @Test func anUnlikelyEndingWaitsForTheWordsBeforeIt() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the")
+        request.tuning.unsureChance = 0.9
+        let first = try #require(try final(await toy.settle(request)).candidates.first?.phrase)
+        #expect(first.shown == " quick brown fox")
+        #expect(first.text.hasPrefix(" quick brown fox jumps"))
+        var accepted = CompletionRequest.toy("i saw the quick brown fox")
+        accepted.tuning = request.tuning
+        let next = try final(await toy.settle(accepted))
+        #expect(next.reused)
+        #expect(next.candidates.first?.phrase.shown == " jumps over the")
+    }
+
+    @Test func theSearchEndsOnceWhatShowsIsSettled() async throws {
+        func decodes(lookahead: Double?) async throws -> (shown: String?, calls: Int) {
+            let toy = await ToyEngine.make()
+            var request = CompletionRequest.toy("i saw the")
+            request.tuning.unsureChance = 0.9
+            request.tuning.lineEndLookahead = lookahead
+            let result = try final(await toy.settle(request))
+            return (result.candidates.first?.phrase.shown, toy.context.decodeCalls)
+        }
+        let settled = try await decodes(lookahead: 3), exhaustive = try await decodes(lookahead: nil)
+        #expect(settled.shown == exhaustive.shown)
+        #expect(settled.calls < exhaustive.calls)
+    }
+
     @Test func aLocalSpellingCanConfirmTheLeadingTokenBeforeTheNextDecode() async throws {
         let toy = await ToyEngine.make()
         var request = CompletionRequest.toy("i saw the qui")
@@ -120,7 +148,7 @@ import Testing
         for candidate in reused.candidates {
             if let score = freshScores[candidate.text] { #expect(abs(score - candidate.score) < 1e-9) }
         }
-        #expect(reused.candidates.map(\.text) == ["azy dog and then", "azy dog."])
+        #expect(reused.candidates.map(\.text) == ["azy dog and then", "azy dog.", "azy dog"])
     }
 
     /// Beams that ran on past the end of the sentence the user just finished are few and seldom good.

@@ -752,14 +752,18 @@ final class CompletionCoordinator {
         guard !Task.isCancelled else { return }
         let midLine = snapshot.isMidLine
         let prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, builder: builder)
+        let length = completionLength
+        var tuning = SearchTuning()
+        tuning.unsureChance = length.unsureChance
         let request = CompletionRequest(
             prompt: prompt.text,
             partialWord: prompt.partialWord,
             localSuffix: prompt.localSuffix,
             textAfter: midLine ? Self.restOfLine(snapshot.textAfter) : "",
-            maxWords: mode == .draft ? Self.draftWords : maxWords,
+            maxWords: mode == .draft ? Self.draftWords : length.maxWords,
             mode: mode,
             bias: await bias(for: prompt.language),
+            tuning: tuning,
             stopStrings: BuiltPrompt.stopStrings
         )
         guard !Task.isCancelled, services.memory?.erasureCount == erasures else { return }
@@ -780,7 +784,7 @@ final class CompletionCoordinator {
             let stats = await services.engine.lastStats
             Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public), rerank \(Int(stats.rerankMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
             guard !Task.isCancelled else { return }
-            present(candidates.map(\.text), from: snapshot, kind: mode == .draft ? .draft : .completion)
+            present(candidates.map(\.phrase), from: snapshot, kind: mode == .draft ? .draft : .completion)
         } catch is CancellationError {
             return
         } catch {
@@ -801,7 +805,7 @@ final class CompletionCoordinator {
                 let sinceKey = keystroke.map { Self.ms(ContinuousClock.now - $0) } ?? -1
                 Self.log.info("Suggestion ms: \(sinceKey, privacy: .public) after the keystroke, prompt \(Self.ms(preparation), privacy: .public), engine \(Int(update.milliseconds), privacy: .public), \(update.reused ? "reused" : "new", privacy: .public) search, \(update.isFinal ? "final" : "growing", privacy: .public)")
             }
-            present(update.candidates.map(\.text), from: snapshot, kind: .completion)
+            present(update.candidates.map(\.phrase), from: snapshot, kind: .completion)
         }
         if !logged, !Task.isCancelled {
             Self.log.info("Suggestion: none for this text (\(snapshot.isMidLine ? "mid-line" : "line end", privacy: .public))")
@@ -869,12 +873,12 @@ final class CompletionCoordinator {
         return ContinuousClock.now < pausedUntil
     }
 
-    private var maxWords: Int {
+    private var completionLength: CompletionLength {
         var length = preferences.completionLength
         if power.isOnBattery, preferences.batteryShorterCompletions, length.rawValue > CompletionLength.medium.rawValue {
             length = .medium
         }
-        return length.maxWords
+        return length
     }
 
     private static func ms(_ duration: Duration) -> Int {
@@ -997,10 +1001,10 @@ final class CompletionCoordinator {
 
     // MARK: Showing suggestions
 
-    private func present(_ texts: [String], from snapshot: FieldSnapshot, kind: ActiveSuggestion.Kind) {
+    private func present(_ phrases: [Phrase], from snapshot: FieldSnapshot, kind: ActiveSuggestion.Kind) {
         let signpost = Self.signposter.beginInterval("Present")
         defer { Self.signposter.endInterval("Present", signpost) }
-        let candidates = texts.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let candidates = phrases.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let current = field, current.id == snapshot.id, !candidates.isEmpty, emoji == nil, !editedSinceRead,
               Self.restOfLine(current.textAfter) == Self.restOfLine(snapshot.textAfter) else { return }
         if case .typos = suggestion?.kind { return }
@@ -1027,7 +1031,7 @@ final class CompletionCoordinator {
     private func showDraftProgress(_ partial: String, from snapshot: FieldSnapshot, generation: Int) {
         guard inFlight?.id == generation, let current = field, current.id == snapshot.id,
               current.textBefore == snapshot.textBefore, !partial.isEmpty else { return }
-        show(ActiveSuggestion(fieldID: snapshot.id, anchor: snapshot.textBefore, candidates: [partial], kind: .draft), in: current)
+        show(ActiveSuggestion(fieldID: snapshot.id, anchor: snapshot.textBefore, candidates: [Phrase(partial)], kind: .draft), in: current)
     }
 
     private func show(_ next: ActiveSuggestion, in snapshot: FieldSnapshot) {
@@ -1145,13 +1149,13 @@ final class CompletionCoordinator {
     }
 
     private func acceptWord() {
-        guard let current = suggestion, let snapshot = field else { return }
+        guard let current = suggestion, current.isDrawn, let snapshot = field else { return }
         if case .typos = current.kind {
             acceptTypos()
             return
         }
         let chunk = WordSplitter.nextChunk(
-            of: current.text,
+            of: current.candidates.first?.text ?? "",
             includeTrailingSpace: preferences.includeTrailingSpace,
             includeTrailingPunctuation: preferences.includeTrailingPunctuation
         )
@@ -1228,7 +1232,7 @@ final class CompletionCoordinator {
     }
 
     private func acceptAll() {
-        guard let current = suggestion, let snapshot = field else { return }
+        guard let current = suggestion, current.isDrawn, let snapshot = field else { return }
         if case .typos = current.kind {
             acceptTypos()
             return
@@ -1390,7 +1394,7 @@ final class CompletionCoordinator {
             autoFix(fix, in: snapshot)
             return
         }
-        let candidates = [fixes.map(\.correction).joined(separator: " ")]
+        let candidates = [Phrase(fixes.map(\.correction).joined(separator: " "))]
         show(ActiveSuggestion(fieldID: snapshot.id, anchor: snapshot.textBefore, candidates: candidates, kind: .typos(fixes)), in: snapshot)
     }
 

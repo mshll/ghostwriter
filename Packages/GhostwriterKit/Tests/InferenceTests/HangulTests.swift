@@ -52,7 +52,7 @@ import Testing
 
 @Suite struct ShownSuggestionAdvanceTests {
     private func advance(_ candidate: String, by typed: String) -> ShownSuggestion.Advance? {
-        ShownSuggestion.advance(candidate, by: typed)
+        ShownSuggestion.advance(Phrase(candidate), by: typed)
     }
 
     @Test func latinTextAdvancesByPrefix() {

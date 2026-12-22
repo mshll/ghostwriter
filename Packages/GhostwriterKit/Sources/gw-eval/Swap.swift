@@ -75,7 +75,7 @@ private struct SwapRow {
     private struct Shown {
         var time: Double
         var typed: Int
-        var candidates: [String]
+        var candidates: [Phrase]
         var fromNew: Bool
     }
 
@@ -118,7 +118,7 @@ private struct SwapRow {
             let subscription = engine.suggestions(for: next)
             listeners.append(Task {
                 for await update in subscription.updates where !update.candidates.isEmpty {
-                    let candidates = update.candidates.map { folded($0.text) }
+                    let candidates = update.candidates.map { folded($0.phrase) }
                     shown.withLock { $0.append(Shown(time: milliseconds(since: start), typed: typed, candidates: candidates, fromNew: new)) }
                 }
             })
@@ -138,7 +138,7 @@ private struct SwapRow {
         }
         if let swapStart, let readyAt { result.swapMilliseconds = readyAt - swapStart }
 
-        var visible: [String] = []
+        var visible: [Phrase] = []
         var next = 0
         for typed in 1...target.count {
             let time = Double(typed) * interval
@@ -149,7 +149,7 @@ private struct SwapRow {
                 let fitting = advance(event.candidates, by: String(target[event.typed..<(typed - 1)]))
                 if visible.isEmpty {
                     visible = fitting
-                } else if let extended = fitting.first(where: { $0.hasPrefix(visible[0]) }) {
+                } else if let extended = fitting.first(where: { $0.shown.hasPrefix(visible[0].shown) }) {
                     visible = [extended]
                 }
             }

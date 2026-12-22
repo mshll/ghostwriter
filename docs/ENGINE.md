@@ -68,7 +68,9 @@ When the text before the caret is longer than its budget (350 tokens), its start
 
 For a partial word, the engine looks up matching tokens in the sorted vocabulary before ranking them. A token can complete the typed prefix or cover just the start of it. This lets the model find a match even when its most likely words all start with different letters.
 
-**Ranking.** At the end of a line, the first suggestion is the one expected to save the most typing. Its value is the sum, over its words, of the word's characters times the probability that the text up to the end of that word comes next. So a long word can come before a slightly more likely short one, and an unlikely ending adds little instead of pulling the whole phrase down. The search goes on past the first complete phrase until the best one is ahead of every unfinished beam by a margin of 1 in length-normalized score. In the middle of a line, candidates are ranked against the text after the caret instead (see Mid-line).
+**Ranking.** At the end of a line, the first suggestion is the one expected to save the most typing. Its value is the sum, over its words, of the word's characters times the probability that the text up to the end of that word comes next. So a long word can come before a slightly more likely short one, and an unlikely ending adds little instead of pulling the whole phrase down. The search ends when no unfinished beam can still pass the best phrase: a beam counts for what it is expected to save so far, plus 3 characters times its probability while all its words are sure enough to show (see Unsure words). In the middle of a line, candidates are ranked against the text after the caret instead (see Mid-line).
+
+**Unsure words.** At the end of a line, a phrase shows only up to the first word that is less than 30% likely given the words before it. The first word always shows. The unsure words stay behind the shown ones: when you accept or type what shows, the next word appears at once and the search goes on from there. Longer suggestion lengths take more risk: 20% for long, 10% for very long and 5% for ultra long.
 
 **Units.** The engine works in small units: one chunk of prompt (128 tokens) or one beam step (one batched decode for all live beams). Requests go into a mailbox that holds only the newest one. Between units, the engine takes the newest request. A key press therefore reaches the engine within one unit, about 20 to 40 ms, and no decode is stopped half done.
 
@@ -82,7 +84,7 @@ For a partial word, the engine looks up matching tokens in the sorted vocabulary
 
 At line end, a leading token that ends in a Chinese or Japanese character can appear on the first automatic update. When you type through a suggestion and only punctuation or spaces remain, the suggestion releases Tab. Drafts and unfinished Korean syllables keep their remaining text.
 
-A suggestion shows as soon as its first word is known. A shown suggestion grows while the search continues. Alternatives stay available if the next letters match one of them.
+A suggestion shows as soon as its first word is known. A shown suggestion grows while the search continues, and a newer phrase only has to agree with the part that shows. Alternatives stay available if the next letters match one of them.
 
 **Mid-line.** In the middle of a line, a candidate must fit the text after the caret. Each candidate is scored together with the first token after the caret, and must score better than inserting nothing. These scores are decoded in the same batch as the next beam step. The search keeps 4 beams instead of 6 here: a decode of up to 8 tokens takes about 40 ms, and one of 9 or more takes 70 ms or more (`gw-eval --decode-curve`), so fewer beams and shorter scores keep more steps under that limit.
 

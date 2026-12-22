@@ -15,7 +15,7 @@ struct SuggestionsPane: View {
                 SettingRow(SuggestionsSetting.length) {
                     Picker("Suggestion length", selection: $preferences.completionLength) {
                         ForEach(CompletionLength.allCases) { length in
-                            Text("\(length.title) (\(length.wordRange))").tag(length)
+                            Text("\(length.title) (\(length.wordLimit))").tag(length)
                         }
                     }
                     .pickerStyle(.menu)
@@ -135,15 +135,7 @@ private enum PowerSource {
 }
 
 extension CompletionLength {
-    var wordRange: String {
-        switch self {
-        case .short: "1\u{2013}2 words"
-        case .medium: "2\u{2013}4 words"
-        case .long: "4\u{2013}7 words"
-        case .veryLong: "7\u{2013}10 words"
-        case .ultraLong: "10\u{2013}15 words"
-        }
-    }
+    var wordLimit: String { "Up to \(maxWords) words" }
 }
 
 enum SuggestionsSetting: SettingKey {

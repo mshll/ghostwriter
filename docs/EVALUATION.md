@@ -29,6 +29,8 @@ Always use `-c release`: debug builds are several times slower.
 
 The replay drops punctuation-only remainders when typing through suggestions, as the app does. `wait50` and `wait95` measure gaps until a suggestion appears, including gaps cut short at the end of a passage. `ready100` counts keystrokes with a suggestion already visible or a gap of at most 100 ms. It does not check whether that suggestion matches the reference.
 
+`right` and `whole` look at each shown phrase when its first word is accepted: the share of its words that match the reference, and the share of phrases that match as a whole. `--unsure-chance` sets how likely a word must be to show, and `--stop-lookahead` how long the search goes on; a larger value searches longer.
+
 `gw-eval --help` lists every option. `--json out.json` saves each row's result.
 
 In the default and `--first-shown` reports, `candidateScores` lists the scores for the first suggestion and its alternatives in order. At line end a score is the logarithm of the characters the suggestion is expected to save. `firstMatchingRank` is 1 when the top suggestion matches the next word, greater than 1 when an alternative matches first, and absent when no candidate matches or no reference text was supplied in `truth`.
