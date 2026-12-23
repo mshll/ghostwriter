@@ -449,7 +449,7 @@ final class BeamSearch {
 
     private func admit(_ child: inout Beam, parent: Beam, parentFinished: inout Bool) -> Bool {
         let text = text(of: child)
-        if doublesSpace(text) { return false }
+        if doublesSpace(text) || text.unicodeScalars.contains("\u{FFFD}") { return false }
         if TextRules.wordUnits(text) > maxWords {
             if !parentFinished {
                 parentFinished = true

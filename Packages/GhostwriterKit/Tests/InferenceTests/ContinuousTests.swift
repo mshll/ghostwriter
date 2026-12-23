@@ -228,6 +228,12 @@ import Testing
         #expect(last?.candidates.first?.text.hasPrefix(" red car") == true)
     }
 
+    @Test func aCharacterCutShortNeverShows() async throws {
+        let updates = await ToyEngine.make().settle(.toy("cafe"))
+        #expect(try final(updates).candidates.first?.text == " ok.")
+        #expect(!updates.flatMap(\.candidates).contains { $0.text.contains("\u{FFFD}") })
+    }
+
     @Test func midLineFollowsTypedText() async throws {
         let toy = await ToyEngine.make()
         _ = await toy.settle(.toy("i saw the", after: " over the lazy dog."))
