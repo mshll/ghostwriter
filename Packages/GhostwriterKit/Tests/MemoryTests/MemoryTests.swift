@@ -283,6 +283,15 @@ func session(_ key: String, _ text: String, app: String = "com.apple.mail", lang
         晚上终于到了酒店，大家都累坏了，第二天早上我们去看了日出，风景非常美丽，回来以后每个人都晒黑了。
         """
 
+    let arabicSchool = """
+        اجتمعنا أمس في المدرسة الجديدة مع أحمد لمراجعة خطة الأنشطة الرياضية، واتفقنا على أن تبدأ التدريبات بعد العطلة مباشرة، \
+        وأن يحضر أولياء الأمور لقاء قصيرًا في بداية الفصل حتى نشرح لهم المواعيد والرسوم.
+        """
+    let arabicTrip = """
+        سافرنا بالقطار نحو البحر وهطل المطر طوال النهار، فجلسنا نلعب الورق قرب النافذة ونراقب الموج، وعند المساء وصلنا \
+        الفندق متعبين جدا، ثم شاهدنا شروق الشمس صباح اليوم التالي وكان المنظر جميلا.
+        """
+
     @Test func messagesStoredTogetherComeBackAsWholeMessages() throws {
         let messages = (0..<12).flatMap { index in
             ["on my way, \(index) min", "grab us a table by the window", "ok see you soon!", "did you book the ferry for saturday?"]
@@ -365,6 +374,34 @@ func session(_ key: String, _ text: String, app: String = "com.apple.mail", lang
         let store = try MemoryStore(writer: queue)
         let found = try store.examples(query: "关于下个季度的预算", bundleID: "com.apple.mail", language: nil, limit: 2, excludingKey: nil)
         #expect(found == [chineseBudget])
+    }
+
+    @Test(arguments: ["نلتقي في المدرسه مع احمد", "نلتقي في المدرسة مع أحمد", "نلتقي في المَدْرَسة مع أحمـد"])
+    func arabicSpellingVariantsMatch(query: String) throws {
+        let store = try MemoryStore.inMemory()
+        try store.upsertSession(session("school", arabicSchool, language: "ar", age: 20 * day))
+        try store.upsertSession(session("trip", arabicTrip, language: "ar"))
+        let found = try store.examples(query: query, bundleID: "com.apple.mail", language: nil, limit: 2, excludingKey: nil)
+        #expect(found == [arabicSchool])
+    }
+
+    @Test func upgradingIndexesArabicVariantsOfEarlierWriting() throws {
+        let queue = try DatabaseQueue(configuration: MemoryStore.configuration(key: nil))
+        try Schema.migrator.migrate(queue, upTo: "v3")
+        try queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO writing_sessions (key, bundleID, text, language, updatedAt, createdAt)
+                    VALUES ('school', 'com.apple.mail', ?, 'ar', ?, ?), ('trip', 'com.apple.mail', ?, 'ar', ?, ?)
+                    """,
+                arguments: [arabicSchool, Date.now - 20 * day, Date.now - 20 * day, arabicTrip, Date.now, Date.now]
+            )
+        }
+        let store = try MemoryStore(writer: queue)
+        let found = try store.examples(query: "المدرسه احمد", bundleID: "com.apple.mail", language: nil, limit: 2, excludingKey: nil)
+        #expect(found == [arabicSchool])
+        try store.upsertSession(session("school", arabicTrip + " معدّل", language: "ar"))
+        #expect(try store.examples(query: "المدرسه", bundleID: "com.apple.mail", language: nil, limit: 2, excludingKey: nil).contains(arabicSchool) == false)
     }
 
     @Test func searchTermsCutTextWithoutSpacesIntoCharacterPairs() {

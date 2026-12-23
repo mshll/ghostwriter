@@ -84,6 +84,16 @@ enum Schema {
                 );
                 """)
         }
+        migrator.registerMigration("v4") { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, text, bigrams FROM writing_sessions")
+            for row in rows {
+                let bigrams = Words.indexedBigrams(in: row["text"])
+                guard bigrams != row["bigrams"] else { continue }
+                try db.execute(
+                    sql: "UPDATE writing_sessions SET bigrams = ? WHERE id = ?", arguments: [bigrams, row["id"] as Int64]
+                )
+            }
+        }
         return migrator
     }
 }
