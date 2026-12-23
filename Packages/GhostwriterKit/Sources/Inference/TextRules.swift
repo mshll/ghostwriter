@@ -27,6 +27,10 @@ enum TextRules {
         }
     }
 
+    static func startsWithCJK(_ bytes: ArraySlice<UInt8>) -> Bool {
+        String(decoding: bytes.prefix(4), as: UTF8.self).first.map(isCJK) ?? false
+    }
+
     static func isWordCharacter(_ character: Character) -> Bool {
         character.isLetter || character.isNumber
     }

@@ -614,7 +614,7 @@ final class BeamSearch {
         for (end, tokenLogprob) in zip(path.ends, path.logprobs) {
             let isTyped = end <= anchor
             let end = min(end - required.count, text.count)
-            if start > 0, start < end, text[start] == Self.space {
+            if start > 0, start < end, text[start] == Self.space || TextRules.startsWithCJK(text[start..<end]) {
                 words.append(Word(end: start, characters: characters, chance: exp(logprob)))
                 characters = 0
                 logprob = 0
