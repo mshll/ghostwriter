@@ -2222,7 +2222,7 @@ final class CompletionCoordinator {
               preferences.recordWriting, rule(for: snapshot).recordWriting != false else { return false }
         switch snapshot.kind {
         case .search, .terminal, .code, .form: return false
-        case .email, .chat, .document, .aiPrompt, .unknown: return true
+        case .email, .chat, .document, .aiPrompt, .commitMessage, .unknown: return true
         }
     }
 }

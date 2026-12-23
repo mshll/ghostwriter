@@ -19,7 +19,7 @@ Press Tab. That's the interface. Tab takes the next word, and the key above Tab 
 
 ## Features
 
-- **Suggestions everywhere.** Mail, Messages, Notes, Slack, browsers, code editors: any text field that macOS can read. Also in the middle of a line, and in the prompt of a coding agent running in Terminal, iTerm or Orca.
+- **Suggestions everywhere.** Mail, Messages, Notes, Slack, browsers, code editors: any text field that macOS can read. Also in the middle of a line, in the prompt of a coding agent running in Terminal, iTerm or Orca, and in the commit message box of VS Code.
 - **Fluent in yours, right to left too.** The default model writes English, Arabic, French, German, Spanish, Japanese, Chinese and more.
 - **It sounds like you, app by app.** Ghostwriter learns recurring phrases and the spelling of names from writing saved on this Mac. You can add instructions about yourself, and different instructions for each app.
 - **Reads the context.** It can use the text near your cursor, such as the message you reply to, and text you copied recently. Switch from a product page to Notes, and it knows the page you just left.

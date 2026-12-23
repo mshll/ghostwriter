@@ -72,6 +72,7 @@ struct FieldReader {
     ]
     private static let agentPanelTokens = ["workbench.panel.chat", "windsurf.cascadePanel", "interactive-session"]
     private static let agentPanelDescriptions: Set<String> = ["Codex", "Claude Code"]
+    private static let sourceControlToken = "workbench.view.scm"
 
     // MARK: Context
 
@@ -143,6 +144,7 @@ struct FieldReader {
         }
 
         var isAgentComposer = false
+        var isCommitMessage = false
         var isCodeEditor = AppCatalog.isCodeEditor(bundleID)
         if terminalSource != nil {
             isCodeEditor = false
@@ -150,7 +152,8 @@ struct FieldReader {
             isAgentComposer = !Self.agentComposerClasses.isDisjoint(with: domClasses)
                 || ancestry.domTokens.contains { token in Self.agentPanelTokens.contains { token.contains($0) } }
                 || !Self.agentPanelDescriptions.isDisjoint(with: ancestry.descriptions)
-            isCodeEditor = !isAgentComposer
+            isCommitMessage = ancestry.domTokens.contains { $0.contains(Self.sourceControlToken) }
+            isCodeEditor = !isAgentComposer && !isCommitMessage
         }
         if isCodeEditor, rule.codeEditorCompletions != true { return rejected(.codeEditor) }
 
@@ -184,7 +187,8 @@ struct FieldReader {
             isWeb: webArea != nil,
             isTerminal: terminalSource != nil,
             isCodeEditor: isCodeEditor,
-            isAgentComposer: isAgentComposer
+            isAgentComposer: isAgentComposer,
+            isCommitMessage: isCommitMessage
         ))
         return context
     }
@@ -407,9 +411,9 @@ struct FieldReader {
         return (String(tail.suffix(rects.count)), rects.map { $0.minX - first.minX } + [last.maxX - first.minX])
     }
 
-    /// Prompt inputs, such as a code editor's chat, start one line tall and grow as the user writes.
+    /// Prompt and commit message inputs in a code editor start one line tall and grow as the user writes.
     static func isTooSmall(_ frame: CGRect, length: Int, kind: FieldKind, bundleID: String) -> Bool {
-        guard length < 30, kind != .aiPrompt, !AppCatalog.ignoresSizeThresholds.contains(bundleID) else { return false }
+        guard length < 30, ![.aiPrompt, .commitMessage].contains(kind), !AppCatalog.ignoresSizeThresholds.contains(bundleID) else { return false }
         return (frame.height < 32 && frame.width < 300) || frame.width * frame.height < 6_400
     }
 

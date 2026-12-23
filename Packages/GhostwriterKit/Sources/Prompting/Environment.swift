@@ -59,6 +59,7 @@ enum EnvironmentLines {
         case .code: "I am writing code."
         case .form: "I am filling in a form."
         case .aiPrompt: "I am writing a prompt for an AI assistant."
+        case .commitMessage: "I am writing a git commit message."
         case .unknown: nil
         }
     }
