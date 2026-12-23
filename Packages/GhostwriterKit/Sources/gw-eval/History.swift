@@ -2,6 +2,7 @@ import Foundation
 import Inference
 import Memory
 import Prompting
+import Synchronization
 
 struct HistorySession: Decodable {
     var id: String
@@ -26,6 +27,7 @@ struct Personalization {
     var exampleLimit = appExampleLimit
     var biasStrength = appBiasStrength
     var ranking = ExampleRanking()
+    var upcoming: Upcoming?
 
     static func load(_ url: URL) throws -> MemoryStore {
         let memory = try MemoryStore.inMemory()
@@ -36,6 +38,12 @@ struct Personalization {
             ))
         }
         return memory
+    }
+
+    /// The test set's own sessions become history once a row from a later session comes up, as in real use.
+    func advance(to row: Row) throws {
+        guard let upcoming, let date = row.date else { return }
+        for session in upcoming.take(before: date) { try memory.upsertSession(session) }
     }
 
     func examples(for row: Row) throws -> [String] {
@@ -51,5 +59,29 @@ struct Personalization {
         guard biasStrength > 0 else { return nil }
         let followers = try memory.followers(language: language, limit: Self.followerLimit)
         return followers.isEmpty ? nil : TokenBias(followers: followers, strength: biasStrength)
+    }
+}
+
+/// Sessions of a test set in the order they were written. Each is as much of its text as its rows hold.
+final class Upcoming: Sendable {
+    private let sessions: Mutex<[WritingSession]>
+
+    init(_ rows: [Row]) {
+        let bySession = Dictionary(grouping: rows) { String($0.id.prefix { $0 != "-" }) }
+        sessions = Mutex(bySession.compactMap { key, rows in
+            guard let longest = rows.max(by: { $0.before.count < $1.before.count }), let date = longest.date else { return nil }
+            return WritingSession(
+                key: key, bundleID: longest.bundle ?? "", domain: longest.domain, fieldLabel: longest.label,
+                text: longest.before + (longest.truth ?? ""), language: longest.lang, updatedAt: date
+            )
+        }.sorted { $0.updatedAt < $1.updatedAt })
+    }
+
+    func take(before date: Date) -> [WritingSession] {
+        sessions.withLock { sessions in
+            let taken = Array(sessions.prefix { $0.updatedAt < date })
+            sessions.removeFirst(taken.count)
+            return taken
+        }
     }
 }

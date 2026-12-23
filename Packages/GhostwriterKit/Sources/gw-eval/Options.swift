@@ -47,12 +47,15 @@ struct Options {
     var swapAt = 2
     var readLag = 0.0
     var finalOnly = false
+    var fixedCosts = false
+    var wordKeyOnly = false
     var pause = 1500.0
     var pauseTyped = 6
     var history: URL?
     var exampleLimit = Personalization.appExampleLimit
     var biasStrength = Personalization.appBiasStrength
     var ranking = ExampleRanking()
+    var progressive = false
     var curveTokens = 16
     var curveRepeats = 9
     var warmUp = false
@@ -63,12 +66,13 @@ struct Options {
 
     static let usage = """
         usage: gw-eval --set <jsonl> [--model <gguf>] [--variant <name>] [--beams N] [--top-k N] [--max-words N (inline: medium length, draft: 80)]
-                       [--length-penalty X] [--floor X] [--confidence X] [--midline-confidence X] [--early-stop X] [--narrow-after N] [--narrow-stop P]
-                       [--midline-bonus X] [--midline-margin X] [--midline-tokens N] [--midline-candidates N] [--no-echo-guard]
+                       [--length-penalty X] [--floor X] [--confidence X] [--midline-confidence X] [--early-stop X] [--unsure-chance P] [--stop-lookahead X] [--narrow-after N] [--narrow-stop P]
+                       [--midline-bonus X] [--midline-margin X] [--no-echo-guard]
                        [--midline-beams N (0: as --beams)]
                        [--limit N] [--no-warm] [--no-after-section] [--no-screen] [--reverse-screen] [--screen-tokens N] [--total-tokens N] [--before-slack N] [--prompt standard|bare|no-preamble|no-environment] [--no-stop-strings] [--mode inline|draft] [--verbose] [--json out.json]
                        [--first-shown]   (score the first suggestion streamed, not the final one)
                        [--history <jsonl>]   (writing history from eval/scripts/build_history_set.py: examples and word bias as in the app)
+                       [--progressive]   (with --history: earlier sessions of the set join the history as the replay reaches later ones)
                        [--examples N (2)] [--bias-strength X (1.5)] [--same-app-boost X (1.5)] [--recency-boost X (0.2)]   (with --history)
                gw-eval --bench --set <jsonl> [--model <gguf>] [--beams N]
                gw-eval --score --set <jsonl> [--model <gguf>] [--limit N] [--json out.json]   (bits per character of the truth)
@@ -77,6 +81,8 @@ struct Options {
                        [--engine continuous|economy|oneshot]   (clocked keystrokes through the engine's suggestion stream)
                        [--read-lag <ms>]   (with --engine continuous|economy: typed text reaches the engine, and new suggestions the screen, at the field read)
                        [--final-only]   (show only finished searches, none of the text streamed before)
+                       [--fixed-costs]   (with --engine: advance the clock by the usual cost of each decode, not its measured time)
+                       [--word-key-only]   (with --engine: accept one word per key press, never the whole suggestion)
                gw-eval --typing --foundation --set <jsonl> [--limit N] [--verbose]   (the same with Apple's on-device model)
                gw-eval --pause <ms> --set <jsonl> [--pause-typed N (6)] [--typing-speed N] [--read-lag <ms>] [--final-only] [--json out.json]
                        (pause test: type the last N characters of each row's text, wait, take the suggestion shown)
@@ -180,6 +186,8 @@ struct Options {
                 options.engineMode = mode
             case "--foundation": options.backend = .foundation
             case "--final-only": options.finalOnly = true
+            case "--fixed-costs": options.fixedCosts = true
+            case "--word-key-only": options.wordKeyOnly = true
             case "--pause":
                 let x: Double = try number(flag)
                 guard x >= 0 else { throw UsageError("--pause must be 0 or more") }
@@ -227,9 +235,6 @@ struct Options {
             case "--midline-bonus":
                 let x: Double = try number(flag)
                 overrides.append { $0.midLineWordBonus = x }
-            case "--midline-tokens":
-                let x: Int = try number(flag)
-                overrides.append { $0.midLineContextTokens = x }
             case "--midline-confidence":
                 let x: Double = try number(flag)
                 overrides.append { $0.midLineConfidenceRatio = x }
@@ -242,11 +247,14 @@ struct Options {
             case "--early-stop":
                 let x: Double = try number(flag)
                 overrides.append { $0.earlyStopMargin = x < 0 ? nil : x }
+            case "--unsure-chance":
+                let x: Double = try number(flag)
+                overrides.append { $0.unsureChance = x }
+            case "--stop-lookahead":
+                let x: Double = try number(flag)
+                overrides.append { $0.lineEndLookahead = x < 0 ? nil : x }
             case "--no-echo-guard":
                 overrides.append { $0.blocksEchoes = false }
-            case "--midline-candidates":
-                let x: Int = try number(flag)
-                overrides.append { $0.midLineCandidates = x }
             case "--midline-beams":
                 let x: Int = try number(flag)
                 guard x >= 0 else { throw UsageError("--midline-beams must be 0 or more") }
@@ -263,6 +271,7 @@ struct Options {
                 let x: Double = try number(flag)
                 guard x >= 0 else { throw UsageError("--bias-strength must be 0 or more") }
                 options.biasStrength = x
+            case "--progressive": options.progressive = true
             case "--same-app-boost": options.ranking.sameAppBoost = try number(flag)
             case "--recency-boost": options.ranking.recencyBoost = try number(flag)
             case "--help", "-h": throw UsageError(nil)
@@ -272,9 +281,10 @@ struct Options {
         options.maxWords = maxWords ?? (options.draft ? Self.draftWords : CompletionLength.medium.maxWords)
         guard let tuning = Variant.tuning(named: options.variant) else { throw UsageError("unknown variant \(options.variant)") }
         options.tuning = tuning
+        if let length = CompletionLength(rawValue: options.maxWords) { options.tuning.unsureChance = length.unsureChance }
         for override in overrides { override(&options.tuning) }
         guard options.set != nil || options.download != nil else { throw UsageError("--set is required") }
-        let personalizing = ["--examples", "--bias-strength", "--same-app-boost", "--recency-boost"]
+        let personalizing = ["--progressive", "--examples", "--bias-strength", "--same-app-boost", "--recency-boost"]
         if options.history == nil, let flag = personalizing.first(where: arguments.contains) {
             throw UsageError("\(flag) needs --history")
         }
@@ -284,7 +294,8 @@ struct Options {
     func personalization() throws -> Personalization? {
         guard let history else { return nil }
         return Personalization(
-            memory: try Personalization.load(history), exampleLimit: exampleLimit, biasStrength: biasStrength, ranking: ranking
+            memory: try Personalization.load(history), exampleLimit: exampleLimit, biasStrength: biasStrength, ranking: ranking,
+            upcoming: progressive ? try set.map { Upcoming(try decodeLines(Row.self, from: $0)) } : nil
         )
     }
 }
@@ -295,7 +306,7 @@ struct UsageError: Error {
 }
 
 enum Variant {
-    static let names = ["default", "sum", "mean", "wide", "narrowed", "confidence", "exhaustive"]
+    static let names = ["default", "sum", "mean", "wide", "narrowed", "confidence", "exhaustive", "likeliest"]
 
     static func tuning(named name: String) -> SearchTuning? {
         var tuning = SearchTuning()
@@ -306,7 +317,11 @@ enum Variant {
         case "wide": tuning.midLineConfidenceRatio = 0
         case "narrowed": tuning.narrowAfterSteps = 2
         case "confidence": tuning.confidenceRatio = 0.7
-        case "exhaustive": tuning.earlyStopMargin = nil
+        case "exhaustive":
+            tuning.earlyStopMargin = nil
+            tuning.lineEndLookahead = nil
+        case "likeliest":
+            tuning.ranksByExpectedSavings = false
         default: return nil
         }
         return tuning

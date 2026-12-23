@@ -94,6 +94,9 @@ struct RowResult: Codable {
     var midLine: Bool
     var completion: String
     var alternatives: [String]
+    /// In display order, starting with the first suggestion.
+    var candidateScores: [Double]?
+    var firstMatchingRank: Int?
     var truth: String?
     var reference: String?
     var warmCompletion: String?
@@ -114,7 +117,6 @@ struct RowResult: Codable {
     var prefillMilliseconds: Double
     var steps: Int
     var searchMilliseconds: Double
-    var rerankMilliseconds: Double
 
     static func score(
         id: String, kind: String?, before: String, after: String, completion: String, alternatives: [String], truth: String?,
@@ -128,7 +130,7 @@ struct RowResult: Codable {
             bad: Metrics.isLonePunctuation(completion) || (midLine && !completion.isEmpty && Metrics.breaksLine(completion: completion, after: after)),
             labelEcho: Metrics.echoesLabel(completion), verbatimCopy: Metrics.copiesVerbatim(completion, from: before),
             completionWords: completionUnits.count, coldMilliseconds: 0, promptTokens: 0, prefillMilliseconds: 0, steps: 0,
-            searchMilliseconds: 0, rerankMilliseconds: 0
+            searchMilliseconds: 0
         )
         if let truth {
             let truthUnits = Metrics.units(truth)
@@ -170,8 +172,6 @@ struct Summary: Codable {
     var prefillTokensPerSecond: Double
     var stepMilliseconds: Double
     var meanSteps: Double
-    var rerankP50: Double?
-    var rerankP95: Double?
 
     init(results: [RowResult], options: Options) {
         func mean(_ values: [Double]) -> Double? { values.isEmpty ? nil : values.reduce(0, +) / Double(values.count) }
@@ -212,8 +212,5 @@ struct Summary: Codable {
         let steps = results.reduce(0) { $0 + $1.steps }
         stepMilliseconds = steps > 0 ? results.reduce(0) { $0 + $1.searchMilliseconds } / Double(steps) : 0
         meanSteps = mean(results.map { Double($0.steps) }) ?? 0
-        let rerank = midLine.map(\.rerankMilliseconds)
-        rerankP50 = rerank.isEmpty ? nil : Metrics.percentile(rerank, 0.5)
-        rerankP95 = rerank.isEmpty ? nil : Metrics.percentile(rerank, 0.95)
     }
 }

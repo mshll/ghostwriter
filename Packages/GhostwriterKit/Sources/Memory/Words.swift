@@ -2,7 +2,8 @@ import Foundation
 
 /// Word splitting that matches the full-text index: letters, marks and digits form words, and words
 /// compare lowercased without Latin diacritics. Runs in scripts written without spaces split into
-/// overlapping character pairs, which the index keeps in its `bigrams` column.
+/// overlapping character pairs. The index keeps those in its `bigrams` column, with the Arabic words that
+/// `fold` spells in another way than the text.
 enum Words {
     struct Span {
         var range: Range<Int>
@@ -16,7 +17,7 @@ enum Words {
     static func indexedBigrams(in text: String) -> String {
         let characters = Array(text)
         return runs(in: characters)
-            .filter { characters[$0].contains(where: \.isUnsegmentedScript) }
+            .filter { run in characters[run].contains(where: \.isUnsegmentedScript) || isRespelledArabic(String(characters[run])) }
             .flatMap { pieces(of: $0, in: characters) }
             .map(\.word)
             .joined(separator: " ")
@@ -57,7 +58,25 @@ enum Words {
     static func fold(_ word: some StringProtocol) -> String {
         let lowered = word.lowercased()
         guard lowered.utf8.contains(where: { $0 >= 0x80 }) else { return lowered }
-        return lowered.folding(options: .diacriticInsensitive, locale: nil)
+        return String(String.UnicodeScalarView(
+            lowered.folding(options: .diacriticInsensitive, locale: nil).unicodeScalars.compactMap(arabicBase)
+        ))
+    }
+
+    private static func isRespelledArabic(_ word: String) -> Bool {
+        word.unicodeScalars.contains { arabicBase($0) != $0 }
+    }
+
+    /// Arabic is often typed without vowel marks and hamza, and with the plain form of a final letter.
+    private static func arabicBase(_ scalar: Unicode.Scalar) -> Unicode.Scalar? {
+        switch scalar.value {
+        case 0x0640, 0x064B...0x065F, 0x0670: nil
+        case 0x0622, 0x0623, 0x0625, 0x0671: "\u{0627}"
+        case 0x0624: "\u{0648}"
+        case 0x0626, 0x0649: "\u{064A}"
+        case 0x0629: "\u{0647}"
+        default: scalar
+        }
     }
 }
 

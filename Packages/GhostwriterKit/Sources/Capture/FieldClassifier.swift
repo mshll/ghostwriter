@@ -13,6 +13,7 @@ enum FieldClassifier {
         var isTerminal: Bool
         var isCodeEditor: Bool
         var isAgentComposer: Bool
+        var isCommitMessage: Bool
     }
 
     static func kind(_ input: Input) -> FieldKind {
@@ -24,6 +25,7 @@ enum FieldClassifier {
 
         if input.isTerminal { return .terminal }
         if input.isAgentComposer { return .aiPrompt }
+        if input.isCommitMessage { return .commitMessage }
         if input.isCodeEditor { return .code }
         if looksLikeSearch(input) { return .search }
         if AppCatalog.aiApps.contains(id) || hostIn(AppCatalog.aiHosts) || input.url.map(AppCatalog.isAIPage) == true {

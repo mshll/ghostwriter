@@ -12,7 +12,7 @@ public struct FieldID: Sendable, Hashable {
 }
 
 public enum FieldKind: String, Sendable, Codable, CaseIterable {
-    case email, chat, document, search, terminal, code, form, aiPrompt, unknown
+    case email, chat, document, search, terminal, code, form, aiPrompt, commitMessage, unknown
 }
 
 public enum WritingDirection: Sendable, Hashable {

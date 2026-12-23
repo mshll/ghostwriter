@@ -125,7 +125,7 @@ import Testing
     func chatGPTComposerIsAPrompt(bundleID: String) {
         #expect(FieldClassifier.kind(.init(
             bundleID: bundleID, role: kAXTextAreaRole, label: "Ask ChatGPT", isWeb: true, isTerminal: false,
-            isCodeEditor: false, isAgentComposer: false
+            isCodeEditor: false, isAgentComposer: false, isCommitMessage: false
         )) == .aiPrompt)
     }
 }
@@ -403,6 +403,17 @@ import Testing
     }
 }
 
+@Suite struct CommitMessageTests {
+    @Test func theCommitBoxOfACodeEditorTakesSuggestions() {
+        let kind = FieldClassifier.kind(.init(
+            bundleID: "com.microsoft.VSCode", role: kAXTextAreaRole, isWeb: true, isTerminal: false,
+            isCodeEditor: false, isAgentComposer: false, isCommitMessage: true
+        ))
+        #expect(kind == .commitMessage)
+        #expect(!FieldReader.isTooSmall(CGRect(x: 0, y: 0, width: 203, height: 20), length: 0, kind: kind, bundleID: "com.microsoft.VSCode"))
+    }
+}
+
 @Suite struct SearchEnginePageTests {
     @Test func googleAIModeTakesSuggestions() throws {
         for page in ["https://www.google.com/search?udm=50", "https://www.google.de/search?q=x&udm=50&sei=1",
@@ -411,7 +422,7 @@ import Testing
             #expect(BuiltInAppRules.domainRule(for: url) == nil, "\(page)")
             #expect(FieldClassifier.kind(.init(
                 bundleID: "com.google.Chrome", role: kAXTextAreaRole, url: url, isWeb: true, isTerminal: false,
-                isCodeEditor: false, isAgentComposer: false
+                isCodeEditor: false, isAgentComposer: false, isCommitMessage: false
             )) == .aiPrompt, "\(page)")
         }
     }

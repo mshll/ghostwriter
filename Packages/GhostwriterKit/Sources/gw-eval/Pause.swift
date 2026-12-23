@@ -29,6 +29,7 @@ func simulatePause(_ options: Options, set: URL) async throws {
             print(result.id, "shown \(clip(result.completion, 30)) | first \(clip(result.firstShown, 30)) | final \(clip(result.finalBest, 30)) | replaced \(result.replaced)")
         }
     }
+    await harness.engine.unload()
     print("pause test: \(results.count) rows in \(format(milliseconds(since: start) / 1000)) s, \(options.pauseTyped) characters typed at \(format(1000 / interval)) per second, read \(format(options.pause, 0)) ms after the last")
     func line(_ members: [PauseResult]) -> String {
         func scores(_ text: KeyPath<PauseResult, String>) -> (first: Double, matched: Double) {
@@ -71,7 +72,7 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
     await engine.clearCache()
 
     var typed = 0
-    var visible: [String] = []
+    var visible: [Phrase] = []
     var visibleDrawn = false
     var nextRead = 0.0
     var requests: [Int: Int] = [:]
@@ -84,12 +85,12 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         guard let issuedTyped = requests[publication.request] else { return }
         let update = publication.update
         guard update.isFinal || !options.finalOnly else { return }
-        let candidates = advance(update.candidates.map { folded($0.text) }, by: tail[issuedTyped..<typed].joined())
-        if update.isFinal, issuedTyped == typedCount { result.finalBest = candidates.first ?? "" }
+        let candidates = advance(update.candidates.map { folded($0.phrase) }, by: tail[issuedTyped..<typed].joined())
+        if update.isFinal, issuedTyped == typedCount { result.finalBest = candidates.first?.shown ?? "" }
         guard !candidates.isEmpty else { return }
         let drawn = time >= nextRead || (visibleDrawn && !visible.isEmpty)
         let merged = ShownSuggestion.merge(shown: visible, drawn: drawn, update: candidates)
-        let replaces = drawn && visible.first.map { !merged[0].hasPrefix($0) } ?? false
+        let replaces = drawn && visible.first.map { !merged[0].shown.hasPrefix($0.shown) } ?? false
         if visible.isEmpty || replaces {
             visibleDrawn = drawn
             result.shown += 1
@@ -101,11 +102,11 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
                 }
             }
             if typed == typedCount, result.firstShownMilliseconds == nil {
-                result.firstShown = merged[0]
+                result.firstShown = merged[0].shown
                 result.firstShownMilliseconds = max(time, nextRead) - lastKey
             }
         } else if !drawn, typed == typedCount {
-            result.firstShown = merged[0]
+            result.firstShown = merged[0].shown
         }
         visible = merged
     }
@@ -133,7 +134,7 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         await runUntil(interval * Double(index))
         typed += 1
         visible = advance(visible, by: tail[typed - 1])
-        if result.firstShownMilliseconds == nil, typed == typedCount, let shown = visible.first {
+        if result.firstShownMilliseconds == nil, typed == typedCount, let shown = visible.first?.shown {
             result.firstShown = shown
             result.firstShownMilliseconds = 0
         }
@@ -141,11 +142,13 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
         nextRead = read
         await runUntil(read)
         visibleDrawn = true
-        let subscription = engine.suggestions(for: try harness.request(for: row, before: prefix + rawTail[..<typed].joined()))
+        let subscription = engine.suggestions(
+            for: try harness.request(for: row, before: prefix + rawTail[..<typed].joined()), automaticStart: visible.isEmpty
+        )
         requests[subscription.id] = typed
     }
     await runUntil(readAt)
-    result.completion = visible.first ?? ""
+    result.completion = visible.first?.shown ?? ""
     while await engine.runUnit() != nil {}
     return result
 }

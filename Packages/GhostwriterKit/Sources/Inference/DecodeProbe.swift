@@ -4,10 +4,10 @@ import Foundation
 public enum DecodeShape: String, Sendable, CaseIterable {
     /// One token in each of its own sequences, like a beam step.
     case beams
-    /// Consecutive tokens of a single sequence, like one rerank sequence.
+    /// Consecutive tokens of a single sequence, like the line without a suggestion.
     case chain
     /// Up to six beam tokens, then the rest as chains in up to three more sequences, like a beam step that
-    /// carries a mid-line rerank.
+    /// also scores other text.
     case mixed
 }
 

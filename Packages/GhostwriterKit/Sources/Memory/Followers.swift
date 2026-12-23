@@ -40,21 +40,28 @@ enum Bigrams {
     static func followers(in texts: [String], limit: Int, minimumCount: Int) -> [String: [String: Double]] {
         var counts: [String: [String: Int]] = [:]
         for text in texts {
+            var earlier: String?
             var previous: String?
             var lastEnd = text.startIndex
             text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) { word, range, _, _ in
                 defer { lastEnd = range.upperBound }
                 guard let word else { return }
                 if text[lastEnd..<range.lowerBound].contains(where: { $0.isNewline || breaks.contains($0) }) {
+                    earlier = nil
                     previous = nil
                 }
                 guard let first = word.first, !first.isNumber else {
+                    earlier = nil
                     previous = nil
                     return
                 }
-                let current = word.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-                if let previous { counts[previous, default: [:]][current, default: 0] += 1 }
-                previous = current
+                let current = word.replacingOccurrences(of: "\u{2019}", with: "'")
+                if let previous {
+                    counts[previous, default: [:]][current, default: 0] += 1
+                    if let earlier { counts[earlier + " " + previous, default: [:]][current, default: 0] += 1 }
+                }
+                earlier = previous
+                previous = current.lowercased()
             }
         }
         var table: [String: [String: Double]] = [:]

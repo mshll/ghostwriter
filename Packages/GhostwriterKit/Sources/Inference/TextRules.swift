@@ -27,6 +27,10 @@ enum TextRules {
         }
     }
 
+    static func startsWithCJK(_ bytes: ArraySlice<UInt8>) -> Bool {
+        String(decoding: bytes.prefix(4), as: UTF8.self).first.map(isCJK) ?? false
+    }
+
     static func isWordCharacter(_ character: Character) -> Bool {
         character.isLetter || character.isNumber
     }
@@ -77,7 +81,9 @@ enum TextRules {
     }
 
     static func trimmingPartialWord(_ text: String) -> String {
-        guard let last = text.last, isWordCharacter(last), !isCJK(last) else { return text }
+        if let last = text.last, joiners.contains(last) {
+            guard let previous = text.dropLast().last, isWordCharacter(previous) else { return text }
+        }
         var trimmed = Substring(text)
         while let last = trimmed.last, !isCJK(last), isWordCharacter(last) || joiners.contains(last) {
             trimmed = trimmed.dropLast()
@@ -259,9 +265,4 @@ func commonPrefixLength<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
     let limit = min(a.count, b.count)
     while count < limit, a[count] == b[count] { count += 1 }
     return count
-}
-
-func pieceSatisfies<P: Collection<UInt8>, R: Collection<UInt8>>(_ piece: P, _ required: R) -> Bool {
-    guard !piece.isEmpty else { return false }
-    return piece.starts(with: required) || required.starts(with: piece)
 }

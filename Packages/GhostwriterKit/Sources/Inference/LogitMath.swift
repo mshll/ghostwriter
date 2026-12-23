@@ -23,15 +23,19 @@ enum LogitMath {
     }
 
     static func topK(_ logits: UnsafeBufferPointer<Float>, k: Int) -> [TokenLogit] {
+        topK(logits, among: logits.indices, k: k)
+    }
+
+    static func topK(_ logits: UnsafeBufferPointer<Float>, among tokens: some Sequence<Int>, k: Int) -> [TokenLogit] {
         guard k > 0 else { return [] }
         var best: [TokenLogit] = []
         best.reserveCapacity(k + 1)
         var threshold = -Float.infinity
-        for index in logits.indices {
-            let value = logits[index]
+        for token in tokens {
+            let value = logits[token]
             guard value > threshold else { continue }
             let position = best.firstIndex { value > $0.logit } ?? best.count
-            best.insert(TokenLogit(token: Int32(index), logit: value), at: position)
+            best.insert(TokenLogit(token: Int32(token), logit: value), at: position)
             if best.count > k { best.removeLast() }
             if best.count == k { threshold = best[k - 1].logit }
         }

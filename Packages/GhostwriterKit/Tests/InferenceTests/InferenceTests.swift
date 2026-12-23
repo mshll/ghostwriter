@@ -73,6 +73,10 @@ import Testing
         #expect(TextRules.trimmingPartialWord(" discuss the des") == " discuss the ")
         #expect(TextRules.trimmingPartialWord("previ") == "")
         #expect(TextRules.trimmingPartialWord(" merge it.") == " merge it.")
+        #expect(TextRules.trimmingPartialWord("I don’") == "I ")
+        #expect(TextRules.trimmingPartialWord("j'") == "")
+        #expect(TextRules.trimmingPartialWord("a well-") == "a ")
+        #expect(TextRules.trimmingPartialWord("ready -") == "ready -")
     }
 
     @Test func continuationPiecesExtendWords() {
@@ -84,11 +88,10 @@ import Testing
     }
 
     @Test func partialWordConstraintAcceptsPrefixesBothWays() {
-        #expect(pieceSatisfies(Array(" previous".utf8), Array(" pr".utf8)))
-        #expect(pieceSatisfies(Array(" p".utf8), Array(" pr".utf8)))
-        #expect(pieceSatisfies(Array(" pr".utf8), Array(" pr".utf8)))
-        #expect(!pieceSatisfies(Array(" po".utf8), Array(" pr".utf8)))
-        #expect(!pieceSatisfies([UInt8](), Array(" pr".utf8)))
+        let pieces = ["", " previous", " p", " pr", " po", " protected"]
+        let vocabulary = LlamaVocabulary(pieces: pieces.map { Array($0.utf8) }, endOfGeneration: [5], bos: 0) { _, _ in [] }
+        let required = Array("x pr".utf8).dropFirst()
+        #expect(vocabulary.tokens(satisfying: required).sorted() == [1, 2, 3])
     }
 
     @Test func commonPrefixOfTokenLists() {

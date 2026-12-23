@@ -12,13 +12,16 @@ struct ActiveSuggestion: Equatable {
 
     var fieldID: FieldID
     var anchor: String
-    var candidates: [String]
+    var candidates: [Phrase]
     var kind: Kind
     var isDrawn = false
+    /// The rest of a phrase whose start was drawn: it counts as the same suggestion.
+    var isRest = false
     /// What the field's last character becomes in the candidates: an input method may still be composing it.
     var composing: Character?
 
-    var text: String { candidates.first ?? "" }
+    /// The text that shows.
+    var text: String { candidates.first?.shown ?? "" }
 
     /// What an accept of `chunk` puts in the field. The composing character's target takes its place when the
     /// field shows it differently.
@@ -33,19 +36,21 @@ struct ActiveSuggestion: Equatable {
         }
         guard textBefore != anchor else { return self }
         let start = composingTarget.map { _ in String(anchor.dropLast()) } ?? anchor
-        let full = composingTarget.map { target in candidates.map { String(target) + $0 } } ?? candidates
+        let full = composingTarget.map { target in candidates.map { $0.preceded(by: target) } } ?? candidates
         guard let typed = Self.typed(from: start, to: textBefore) else { return nil }
         guard !typed.isEmpty else {
-            return ActiveSuggestion(fieldID: fieldID, anchor: textBefore, candidates: full, kind: kind, isDrawn: isDrawn)
+            return ActiveSuggestion(fieldID: fieldID, anchor: textBefore, candidates: full, kind: kind, isDrawn: isDrawn, isRest: isRest)
         }
-        let advances = full.compactMap { ShownSuggestion.advance($0, by: typed) }
+        let advances = full.compactMap { ShownSuggestion.advance($0, by: typed, isDraft: kind == .draft) }
         guard let first = advances.first else { return nil }
+        let isDrawn = isDrawn && typed.count < (full.first?.shown.count ?? 0)
         return ActiveSuggestion(
             fieldID: fieldID,
             anchor: textBefore,
             candidates: advances.filter { $0.composing == first.composing }.map(\.rest),
             kind: kind,
             isDrawn: isDrawn,
+            isRest: isRest || (self.isDrawn && !isDrawn),
             composing: first.composing
         )
     }
@@ -73,7 +78,7 @@ struct ActiveSuggestion: Equatable {
         guard newer.composingTarget == composingTarget else { return isDrawn ? self : newer }
         let candidates = ShownSuggestion.merge(shown: self.candidates, drawn: isDrawn, update: newer.candidates)
         return ActiveSuggestion(
-            fieldID: fieldID, anchor: anchor, candidates: candidates, kind: kind, isDrawn: isDrawn, composing: composing
+            fieldID: fieldID, anchor: anchor, candidates: candidates, kind: kind, isDrawn: isDrawn, isRest: isRest, composing: composing
         )
     }
 }

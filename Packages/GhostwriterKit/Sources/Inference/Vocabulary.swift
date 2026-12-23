@@ -111,11 +111,10 @@ final class LlamaVocabulary: TokenCounting, @unchecked Sendable {
     func isEndOfGeneration(_ token: Int32) -> Bool { flags[Int(token)] == Self.endOfGeneration }
     func isBanned(_ token: Int32) -> Bool { flags[Int(token)] == Self.banned }
 
-    func tokens(satisfying required: [UInt8], limit: Int) -> [Int32]? {
-        guard !required.isEmpty else { return nil }
-        let longer = range(of: required[...], prefixOnly: true)
-        guard longer.count <= limit else { return nil }
-        var result = Array(sorted[longer])
+    /// A piece either starts with all the typed bytes or consumes a prefix of them.
+    func tokens(satisfying required: ArraySlice<UInt8>) -> ArraySlice<Int32> {
+        guard !required.isEmpty else { return [] }
+        var result = sorted[range(of: required, prefixOnly: true)]
         for length in 1..<required.count {
             result += sorted[range(of: required.prefix(length), prefixOnly: false)]
         }

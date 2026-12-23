@@ -42,6 +42,12 @@ import ScreenCaptureKit
 }
 
 @Suite struct Cleaning {
+    @Test func preservesTimesAndVersionsInsideMessages() {
+        #expect(ScreenText.cleaned("Meet tomorrow at 10:30") == "Meet tomorrow at 10:30")
+        #expect(ScreenText.cleaned("Ship version 1.25") == "Ship version 1.25")
+        #expect(ScreenText.cleaned("Meet tomorrow at 10:30 · 12:45 PM") == "Meet tomorrow at 10:30")
+    }
+
     @Test(arguments: ["明日の会議は十時からです", "我们下周再讨论预算", "สวัสดีครับทุกคน"])
     func shortLinesWithoutSpacesAreKept(_ line: String) {
         #expect(ScreenText.cleaned(line) == line)
@@ -65,6 +71,17 @@ import ScreenCaptureKit
         let field = CGRect(x: 30, y: 690, width: 700, height: 60)
         #expect(reads.chunks(of: window, outside: field, at: start + .seconds(1)) == [above])
         #expect(reads.chunks(of: window, outside: .zero, at: start + .seconds(1)) == [above, inField])
+    }
+
+    @Test func aNewDraftSkipsEarlierOCRWithoutBypassingTheCaptureInterval() {
+        var reads = WindowReads()
+        reads.store([above], of: window, at: start)
+        let refresh = start + .seconds(10)
+        #expect(reads.chunks(of: window, outside: .zero, at: refresh, since: refresh) == nil)
+        #expect(!reads.allowsRead(of: window, at: refresh))
+        let later = start + WindowReads.rereadAfter
+        reads.store([inField], of: window, at: later)
+        #expect(reads.chunks(of: window, outside: .zero, at: later, since: refresh) == [inField])
     }
 
     @Test func readsAWindowAgainOnlyAfterTheInterval() {

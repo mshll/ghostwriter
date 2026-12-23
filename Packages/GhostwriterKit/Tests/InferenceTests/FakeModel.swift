@@ -30,8 +30,16 @@ struct ToyLanguage {
         "she": [(space, 6), ("said", 4)],
         "said": [("hi", 6)],
         "hi": [(".", 6)],
+        "city": [("東京", 6)],
+        "is": [("ok", 5), ("extraordinary", 4)],
+        "ok": [(".", 6)],
+        "extraordinary": [(".", 6)],
+        "cafe": [(half, 6), ("ok", 4)],
+        "cafe\u{FFFD}": [("ok", 6)],
     ]
     static let space = "<space>"
+    /// The first two of the three bytes of a character, as byte tokens give them.
+    static let half = "<half>"
 
     let pieces: [[UInt8]]
     let bos: Int32 = 0
@@ -40,13 +48,14 @@ struct ToyLanguage {
 
     init() {
         var pieces: [String] = ["<s>", "</s>", ".", "\n"]
-        let words = Set(Self.followers.keys).union(Self.followers.values.flatMap { $0.map(\.0) }).subtracting([".", "</s>", Self.space]).sorted()
+        let words = Set(Self.followers.keys.filter { !$0.contains("\u{FFFD}") }).union(Self.followers.values.flatMap { $0.map(\.0) }).subtracting([".", "</s>", Self.space, Self.half]).sorted()
         pieces += words.map { " " + $0 } + words
         let letters = "abcdefghijklmnopqrstuvwxyz".map(String.init)
         pieces += letters.map { " " + $0 } + letters + [" "]
         var seen = Set<String>()
         pieces = pieces.filter { seen.insert($0).inserted }
-        self.pieces = pieces.map { Array($0.utf8) }
+        pieces.append(Self.half)
+        self.pieces = pieces.map { $0 == Self.half ? [0xE6, 0x9D] : Array($0.utf8) }
         ids = Dictionary(uniqueKeysWithValues: pieces.enumerated().map { ($1, Int32($0)) })
     }
 
@@ -78,7 +87,7 @@ struct ToyLanguage {
         let text = String(decoding: tokens.filter { $0 != bos }.flatMap { pieces[Int($0)] }, as: UTF8.self)
         let last = text.hasSuffix(".") ? "." : text.split(separator: " ").last.map(String.init) ?? ""
         for (word, logit) in Self.followers[last] ?? [] {
-            let piece = word == "." || word == "</s>" ? word : word == Self.space ? " " : " " + word
+            let piece = [".", "</s>", Self.half].contains(word) ? word : word == Self.space ? " " : " " + word
             if let id = ids[piece] { row[Int(id)] = logit }
         }
         return row

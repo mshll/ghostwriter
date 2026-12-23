@@ -76,10 +76,32 @@ public struct PromptBuilder: Sendable {
         return BuiltPrompt(
             text: text,
             partialWord: String(typed.partial),
+            localSuffix: context.mode == .inline && context.textAfter.isEmpty
+                ? Self.localSuffix(for: typed.partial, in: [before, screenSection]) : nil,
             language: language,
             includesDate: EnvironmentLines.includesDate(context, language: language),
             beforeAnchor: beforeAnchor
         )
+    }
+
+    /// A single spelling in the current draft and visible conversation can confirm a word boundary.
+    private static func localSuffix(for partial: Substring, in sections: [String]) -> String? {
+        guard partial.count >= 3, partial.allSatisfy(\.isLetter) else { return nil }
+        var match: Substring?
+        var repeated = false
+        for section in sections {
+            for word in section.split(whereSeparator: { !$0.isWordCharacter }) where word.hasPrefix(partial) {
+                if let match {
+                    guard match == word else { return nil }
+                    repeated = true
+                } else {
+                    match = word
+                }
+            }
+        }
+        guard let match, match != partial, repeated || match.first?.isUppercase == true,
+              match.allSatisfy(\.isLetter) else { return nil }
+        return String(match.dropFirst(partial.count))
     }
 
     /// The window's text cut to its section budget and counted once, so building each prompt does neither again.

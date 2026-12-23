@@ -4,6 +4,111 @@ import Testing
 @testable import Inference
 
 @Suite struct ContinuousSuggestionTests {
+    @Test func commonPrefixFindsTheBestMatchOutsideTheGlobalShortlist() throws {
+        let unrelated = (0..<512).map { " other\($0)" }
+        let matches = (0..<4096).map { " test\($0)" }
+        let pieces = ["<s>"] + unrelated + matches + [" text"]
+        let vocabulary = LlamaVocabulary(pieces: pieces.map { Array($0.utf8) }, endOfGeneration: [], bos: 0) { _, _ in [0] }
+        let session = Session(
+            vocabulary: vocabulary, context: FakeContext(language: ToyLanguage()), maxBeams: CompletionEngine.maxBeams,
+            sequences: CompletionEngine.sequenceCount, rowSlots: 0
+        )
+        for index in pieces.indices { session.promptLogits[index] = index <= unrelated.count ? 2 : 0 }
+        session.promptLogits[pieces.count - 1] = 1
+        let request = CompletionRequest(prompt: "some ", partialWord: "t", localSuffix: "ext", maxWords: 4)
+        var stats = GenerationStats()
+        let prompt = session.prepare(prompt: request.prompt, partialWord: request.partialWord, stats: &stats)
+        let search = BeamSearch(session: session, request: request, prompt: prompt, abort: AbortSignal(), parks: false)
+        defer { search.release() }
+        try search.start()
+        #expect(search.provisional().first?.text == "ext")
+    }
+
+    @Test func aLongerWordThatSavesMoreRanksFirst() async throws {
+        var request = CompletionRequest.toy("she is ")
+        let bySavings = try final(await ToyEngine.make().settle(request))
+        #expect(bySavings.candidates.first?.text == "extraordinary.")
+        request.tuning.ranksByExpectedSavings = false
+        let byProbability = try final(await ToyEngine.make().settle(request))
+        #expect(byProbability.candidates.first?.text == "ok.")
+    }
+
+    @Test func savingsAreEachWordsCharactersTimesItsChance() async throws {
+        let result = try final(await ToyEngine.make().settle(.toy("i saw the ")))
+        let phrase = try #require(result.candidates.first { $0.text == "lazy dog." })
+        func chance(of word: String, after text: String) -> Double {
+            let language = ToyLanguage()
+            let row = language.logits(after: language.tokenize(text, addSpecial: true)).map(Double.init)
+            let token = Int(language.tokenize(word, addSpecial: false)[0])
+            return exp(row[token]) / row.map(exp).reduce(0, +)
+        }
+        let lazy = chance(of: " lazy", after: "i saw the")
+        let dog = lazy * chance(of: " dog", after: "i saw the lazy") * chance(of: ".", after: "i saw the lazy dog")
+        #expect(abs(exp(phrase.score) - (4 * lazy + 5 * dog)) < 0.05)
+    }
+
+    @Test func anUnlikelyEndingWaitsForTheWordsBeforeIt() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the")
+        request.tuning.unsureChance = 0.9
+        let first = try #require(try final(await toy.settle(request)).candidates.first?.phrase)
+        #expect(first.shown == " quick brown fox")
+        #expect(first.text.hasPrefix(" quick brown fox jumps"))
+        var accepted = CompletionRequest.toy("i saw the quick brown fox")
+        accepted.tuning = request.tuning
+        let next = try final(await toy.settle(accepted))
+        #expect(next.reused)
+        #expect(next.candidates.first?.phrase.shown == " jumps over the")
+    }
+
+    @Test func theSearchEndsOnceWhatShowsIsSettled() async throws {
+        func decodes(lookahead: Double?) async throws -> (shown: String?, calls: Int) {
+            let toy = await ToyEngine.make()
+            var request = CompletionRequest.toy("i saw the")
+            request.tuning.unsureChance = 0.9
+            request.tuning.lineEndLookahead = lookahead
+            let result = try final(await toy.settle(request))
+            return (result.candidates.first?.phrase.shown, toy.context.decodeCalls)
+        }
+        let settled = try await decodes(lookahead: 3), exhaustive = try await decodes(lookahead: nil)
+        #expect(settled.shown == exhaustive.shown)
+        #expect(settled.calls < exhaustive.calls)
+    }
+
+    @Test func aLocalSpellingCanConfirmTheLeadingTokenBeforeTheNextDecode() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the qui")
+        request.localSuffix = "ck"
+        _ = toy.engine.suggestions(for: request)
+        let first = try #require(await toy.engine.runUnit())
+        #expect(first.publications.first?.update.candidates.first?.text == "ck")
+        let other = await ToyEngine.make()
+        request.localSuffix = "et"
+        _ = other.engine.suggestions(for: request)
+        let conflicting = try #require(await other.engine.runUnit())
+        #expect(conflicting.publications.isEmpty)
+    }
+
+    @Test func completeCJKTokenCanShowWithoutWaitingForAnotherDecode() async throws {
+        let toy = await ToyEngine.make()
+        _ = toy.engine.suggestions(for: .toy("city "), automaticStart: true)
+        let first = try #require(await toy.engine.runUnit())
+        #expect(first.publications.first?.update.candidates.first?.text == "東京")
+        #expect(toy.context.decodeCalls == 1)
+        let middle = await ToyEngine.make()
+        _ = middle.engine.suggestions(for: .toy("city ", after: "駅"), automaticStart: true)
+        let pending = try #require(await middle.engine.runUnit())
+        #expect(pending.publications.isEmpty)
+    }
+
+    @Test func specificPhraseWinsOverCommonFollower() async throws {
+        let toy = await ToyEngine.make()
+        var request = CompletionRequest.toy("i saw the ")
+        request.bias = TokenBias(followers: ["the": ["quick": 1], "saw the": ["lazy": 1]], strength: 3)
+        let result = try final(await toy.settle(request))
+        #expect(result.candidates.first?.text.hasPrefix("lazy dog") == true)
+    }
+
     private func final(_ updates: [SuggestionUpdate]) throws -> SuggestionUpdate {
         let last = try #require(updates.last)
         #expect(last.isFinal)
@@ -43,7 +148,7 @@ import Testing
         for candidate in reused.candidates {
             if let score = freshScores[candidate.text] { #expect(abs(score - candidate.score) < 1e-9) }
         }
-        #expect(reused.candidates.map(\.text) == ["azy dog.", "azy dog and then"])
+        #expect(reused.candidates.map(\.text) == ["azy dog and then", "azy dog.", "azy dog"])
     }
 
     /// Beams that ran on past the end of the sentence the user just finished are few and seldom good.
@@ -120,10 +225,16 @@ import Testing
         #expect(olderUpdates == 0)
         var last: SuggestionUpdate?
         for await update in newer.updates { last = update }
-        #expect(last?.candidates.first?.text == " red car.")
+        #expect(last?.candidates.first?.text.hasPrefix(" red car") == true)
     }
 
-    @Test func midLineFollowsAndReranks() async throws {
+    @Test func aCharacterCutShortNeverShows() async throws {
+        let updates = await ToyEngine.make().settle(.toy("cafe"))
+        #expect(try final(updates).candidates.first?.text == " ok.")
+        #expect(!updates.flatMap(\.candidates).contains { $0.text.contains("\u{FFFD}") })
+    }
+
+    @Test func midLineFollowsTypedText() async throws {
         let toy = await ToyEngine.make()
         _ = await toy.settle(.toy("i saw the", after: " over the lazy dog."))
         let tokens = toy.context.decodedTokens
@@ -139,24 +250,22 @@ import Testing
         #expect(toy.context.decodedTokens - tokens < fresh.context.decodedTokens)
     }
 
-    private func rerankKeeps(_ text: String, for request: CompletionRequest) throws -> Bool {
+    /// How much more likely the line is with `insertion` in it than without, straight from the model.
+    private func gain(of insertion: String, in request: CompletionRequest) -> Double {
         let language = ToyLanguage()
-        let session = Session(
-            vocabulary: language.vocabulary(), context: FakeContext(language: language), maxBeams: CompletionEngine.maxBeams,
-            sequences: CompletionEngine.sequenceCount, rowSlots: BeamSearch.parkLimit
-        )
-        var stats = GenerationStats()
-        let prompt = session.prepare(prompt: request.prompt, partialWord: request.partialWord, stats: &stats)
-        try session.prefill(prompt.tokens, abort: AbortSignal(), stats: &stats)
-        var totals: [[Int32]: Double] = [:]
-        let kept = try session.rerankMidLine(
-            [Candidate(text: text, score: 0)], required: prompt.required, textAfter: request.textAfter, tuning: request.tuning,
-            totals: &totals
-        )
-        return !kept.isEmpty
+        func logprob(_ text: String) -> Double {
+            let prompt = language.tokenize(TextRules.trimmingTrailingWhitespace(request.prompt), addSpecial: true)
+            let head = language.tokenize(request.prompt + request.partialWord + text, addSpecial: true).count
+            let tokens = language.tokenize(request.prompt + request.partialWord + text + request.textAfter, addSpecial: true)
+            return (prompt.count...head).reduce(0) { total, index in
+                let row = language.logits(after: Array(tokens[..<index])).map(Double.init)
+                return total + row[Int(tokens[index])] - log(row.map(exp).reduce(0, +))
+            }
+        }
+        return logprob(insertion) + request.tuning.midLineWordBonus * TextRules.wordUnits(insertion) - logprob("")
     }
 
-    @Test func midLineStreamsOnlyWhatTheRerankKeeps() async throws {
+    @Test func midLineStreamsOnlyWhatFitsBetterThanNothing() async throws {
         let toy = await ToyEngine.make()
         let request = CompletionRequest.toy("i saw the", after: " over the lazy dog.")
         let subscription = toy.engine.suggestions(for: request)
@@ -172,7 +281,8 @@ import Testing
         #expect(try #require(firstShown) < units)
         #expect(updates.contains { !$0.isFinal })
         for candidate in updates.flatMap(\.candidates) {
-            #expect(try rerankKeeps(candidate.text, for: request), "\(candidate.text)")
+            #expect(abs(candidate.score - gain(of: candidate.text, in: request)) < 1e-3, "\(candidate.text)")
+            #expect(candidate.score > 0)
         }
 
         let fresh = await ToyEngine.make()
@@ -371,9 +481,10 @@ import Testing
         #expect(!TextRules.endsWithSpaceAfterText(""))
     }
 
-    @Test func randomEditsKeepTheKVBookkeepingConsistent() async throws {
+    @Test(arguments: UInt64(0)..<20)
+    func randomEditsKeepTheKVBookkeepingConsistent(seed: UInt64) async throws {
         let toy = await ToyEngine.make()
-        var generator = SplitMix(seed: 7)
+        var generator = SplitMix(seed: seed)
         var text = "i saw the"
         var stages = 0
         let staged = Atomic<Int>(0)

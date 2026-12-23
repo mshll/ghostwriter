@@ -13,8 +13,8 @@ public actor CompletionEngine {
     }
 
     static let maxBeams = 8
-    /// Sequence 0, live beams, parked beams, the mid-line rerank's sequences and the staging sequence.
-    static let sequenceCount = 1 + maxBeams + BeamSearch.parkLimit + 4 + 1
+    /// Sequence 0, live beams, parked beams, the unchanged line's sequence and the staging sequence.
+    static let sequenceCount = 1 + maxBeams + BeamSearch.parkLimit + 1 + 1
 
     private struct StageRequest: Sendable {
         var prompt: String
@@ -49,6 +49,7 @@ public actor CompletionEngine {
         let model = try LlamaModel(url: url, gpuLayers: config.gpuLayers)
         let vocabulary = LlamaVocabulary(model: try LlamaModel(url: url, gpuLayers: 0, vocabularyOnly: true))
         let context = try LlamaContext(model: model, config: config, sequences: Self.sequenceCount, abort: abort)
+        context.recordsBatches = stepping == .manual
         attach(Session(
             vocabulary: vocabulary, context: context, maxBeams: Self.maxBeams, sequences: Self.sequenceCount,
             rowSlots: BeamSearch.parkLimit, stagingChunk: config.stagingChunk
@@ -99,10 +100,13 @@ public actor CompletionEngine {
 
     // MARK: Continuous suggestions
 
-    public nonisolated func suggestions(for request: CompletionRequest) -> SuggestionSubscription {
+    public nonisolated func suggestions(for request: CompletionRequest, automaticStart: Bool = false) -> SuggestionSubscription {
         let (updates, continuation) = AsyncStream.makeStream(of: SuggestionUpdate.self, bufferingPolicy: .bufferingNewest(4))
         let id = submissions.add(1, ordering: .relaxed).newValue
-        let submission = Scheduler.Submission(id: id, request: request, ticket: abort.ticket, continuation: continuation, submitted: .now)
+        let submission = Scheduler.Submission(
+            id: id, request: request, ticket: abort.ticket, continuation: continuation, submitted: .now,
+            automaticStart: automaticStart
+        )
         let replaced = mailbox.withLock { slot in
             defer { slot = submission }
             return slot
@@ -118,7 +122,10 @@ public actor CompletionEngine {
         let worked = runNextUnit() || runStageUnit()
         let publications = scheduler?.takePublications() ?? []
         guard worked || !publications.isEmpty else { return nil }
-        return EngineUnit(milliseconds: started.duration(to: .now).milliseconds, publications: publications, staged: stagedInUnit)
+        return EngineUnit(
+            milliseconds: started.duration(to: .now).milliseconds, publications: publications, staged: stagedInUnit,
+            batches: session?.context.takeDecodedBatches() ?? []
+        )
     }
 
     private nonisolated func wake() {
@@ -329,14 +336,6 @@ public actor CompletionEngine {
         stats.steps = search.steps
         stats.searchMilliseconds = searchStarted.duration(to: .now).milliseconds
 
-        if request.mode == .inline, !request.textAfter.isEmpty, !candidates.isEmpty {
-            let rerankStarted = ContinuousClock.now
-            var totals: [[Int32]: Double] = [:]
-            candidates = try session.rerankMidLine(
-                candidates, required: prompt.required, textAfter: request.textAfter, tuning: request.tuning, totals: &totals
-            )
-            stats.rerankMilliseconds = rerankStarted.duration(to: .now).milliseconds
-        }
         return candidates
     }
 }

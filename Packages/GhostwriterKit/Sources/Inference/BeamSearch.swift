@@ -20,6 +20,7 @@ struct Beam {
     var probabilitySum = 0.0
     var probabilityCount = 0
     var pendingSentenceEnd = false
+    var endsSentence = false
 
     var meanProbability: Double { probabilityCount > 0 ? probabilitySum / Double(probabilityCount) : 0 }
 
@@ -81,10 +82,11 @@ final class BeamSearch {
     private var nextParkedID = 0
     private var parkRequested = false
     private var expanding: Set<Int32> = []
+    /// Mid-line, by the bytes since the prompt: the log probability of a text and the first token after the caret.
+    private var fits: [[UInt8]: Double] = [:]
+    private var tokensAfter: [String: Int32?] = [:]
 
-    private static let constrainedListLimit = 4096
     private static let draftMinimumWords = 8.0
-    private static let constrainedScanSize = 512
     private static let newline: UInt8 = 0x0A
     private static let space: UInt8 = 0x20
 
@@ -131,7 +133,10 @@ final class BeamSearch {
     private var maxDepth: Int { (inline ? request.maxWords * 3 + 6 : 120) + required.count }
 
     var isDone: Bool {
-        guard !pending.isEmpty else { return true }
+        guard !pending.isEmpty else { return !isMidLine || fits.isEmpty || fits[required] != nil }
+        if isLineEnd, request.tuning.ranksByExpectedSavings {
+            return request.tuning.lineEndLookahead.map(isSettled) ?? false
+        }
         guard let margin = request.tuning.earlyStopMargin, let bestFinished = finished.map({ score($0.path) }).max(),
               let bestLive = pending.map({ score($0.path) }).max() else { return false }
         return bestFinished >= bestLive + margin
@@ -156,17 +161,19 @@ final class BeamSearch {
         try select(children, parents: [root])
     }
 
-    var batchRoom: Int { context.batchCapacity - pending.count }
-
-    var sequencesNeeded: Int { max(0, width - pending.count) }
-
-    @discardableResult
-    func step(extra: [DecodeEntry] = []) throws -> Int {
+    func step() throws {
         if abort.isCancelled || Task.isCancelled { throw CancellationError() }
         let decoding = pending
-        try context.decode(decoding.map {
-            DecodeEntry(token: $0.tokens.last ?? 0, position: prompt.tokens.count + $0.tokens.count - 1, sequence: $0.sequence, wantsLogits: true)
-        } + extra)
+        let unchanged = unchangedLine()
+        do {
+            try context.decode(decoding.map {
+                DecodeEntry(token: $0.tokens.last ?? 0, position: prompt.tokens.count + $0.tokens.count - 1, sequence: $0.sequence, wantsLogits: true)
+            } + (unchanged?.entries ?? []))
+        } catch {
+            if let unchanged { session.discard(unchanged) }
+            throw error
+        }
+        if let unchanged { fits[required] = try session.collect(unchanged, offset: decoding.count) }
         steps += 1
         expanding = Set(decoding.map(\.sequence))
         defer { expanding = [] }
@@ -180,7 +187,6 @@ final class BeamSearch {
             }
         }
         try select(children, parents: decoding)
-        return decoding.count
     }
 
     func follow(_ request: CompletionRequest, appended: [UInt8], anchor: Int) throws -> Bool {
@@ -194,6 +200,7 @@ final class BeamSearch {
             echoGrams = TextRules.wordGrams(TextRules.words(echoSource), length: TextRules.echoWords)
         }
         finished.removeAll { text(of: $0) == nil }
+        fits = fits.filter { $0.key.starts(with: required) }
         var carried: [Beam] = []
         for beam in pending {
             if beam.follows(required), !doublesSpace(text(of: beam)) {
@@ -226,7 +233,7 @@ final class BeamSearch {
             if !parked.contains(where: { $0.slot == entry.slot }) { session.releaseRow(entry.slot) }
         }
         try select(carried + children, parents: revived.map(\.beam))
-        return !pending.isEmpty || !finished.isEmpty
+        return !pending.isEmpty || !finished.isEmpty || fits.keys.contains { $0.count > required.count }
     }
 
     func release() {
@@ -240,26 +247,72 @@ final class BeamSearch {
     }
 
     func ranked() -> [Candidate] {
-        let limit = min(max(request.tuning.maxCandidates, 1), session.maxBeams - 1)
-        let scored = finished.compactMap { entry in text(of: entry).map { ($0, score(entry.path)) } }.sorted { $0.1 > $1.1 }
-        var seen = Set<String>()
-        var result: [Candidate] = []
-        for (text, score) in scored where seen.insert(text).inserted {
-            result.append(Candidate(text: text, score: score))
-            if result.count == limit { break }
-        }
-        return result
+        // A search that settled can still hold its best phrase in a live beam.
+        if isLineEnd, request.tuning.ranksByExpectedSavings { return provisional() }
+        if isMidLine { return fitting() }
+        return best(of: finished.compactMap { entry in text(of: entry).map { appraised($0, path: entry.path) } })
+    }
+
+    var leaderEndsInCJK: Bool {
+        guard let leader = pending.first, let last = text(of: leader).last else { return false }
+        return TextRules.isCJK(last)
     }
 
     func provisional() -> [Candidate] {
-        var scored = finished.compactMap { entry in text(of: entry).map { ($0, score(entry.path)) } }
-        for beam in pending {
-            let text = TextRules.trimmingTrailingWhitespace(TextRules.trimmingPartialWord(text(of: beam)))
-            if TextRules.hasWordCharacter(text) { scored.append((text, score(beam.path))) }
+        // Inserted text rarely ends a sentence, so one that does waits until it is weighed against every candidate.
+        if isMidLine { return fitting().filter { TextRules.sentenceEnd(of: TextRules.trimmingTrailingWhitespace($0.text)) == .none } }
+        var candidates = finished.compactMap { entry in text(of: entry).map { appraised($0, path: entry.path) } }
+        for (index, beam) in pending.enumerated() {
+            let raw = text(of: beam)
+            let confirmed = index == 0 && raw == request.localSuffix
+            let text = confirmed ? raw : TextRules.trimmingTrailingWhitespace(TextRules.trimmingPartialWord(raw))
+            if TextRules.hasWordCharacter(text) { candidates.append(appraised(text, path: beam.path)) }
         }
+        return best(of: candidates)
+    }
+
+    private func best(of candidates: [Candidate]) -> [Candidate] {
         let limit = min(max(request.tuning.maxCandidates, 1), session.maxBeams - 1)
         var seen = Set<String>()
-        return scored.sorted { $0.1 > $1.1 }.filter { seen.insert($0.0).inserted }.prefix(limit).map { Candidate(text: $0.0, score: $0.1) }
+        return Array(candidates.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }.prefix(limit))
+    }
+
+    // MARK: Mid-line
+
+    /// Texts that fit before the text after the caret better than inserting nothing, best first.
+    private func fitting() -> [Candidate] {
+        guard let unchanged = fits[required] else { return [] }
+        let tuning = request.tuning
+        return best(of: fits.compactMap { bytes, fit in
+            guard let text = text(of: bytes), !TextRules.clashes(insertion: text, before: request.textAfter) else { return nil }
+            let units = TextRules.wordUnits(text)
+            let gain = fit + tuning.midLineWordBonus * units - unchanged
+            guard units <= maxWords, gain > tuning.midLineMargin else { return nil }
+            return Candidate(text: TextRules.insertion(text, before: request.textAfter), score: gain)
+        })
+    }
+
+    private func recordFit(of beam: Beam, logits: UnsafeBufferPointer<Float>, normalizer: Float) {
+        guard let token = tokenAfter(TextRules.decodeComplete(beam.bytes)) else { return }
+        let fit = beam.path.logprob + Double(logits[Int(token)] - normalizer)
+        fits[beam.bytes] = max(fit, fits[beam.bytes] ?? fit)
+    }
+
+    private func tokenAfter(_ text: String) -> Int32? {
+        let after = TextRules.insertion(text, before: request.textAfter).dropFirst(text.count) + request.textAfter
+        if let known = tokensAfter[String(after)] { return known }
+        let token = vocabulary.tokenize(String(after), addSpecial: false).first
+        tokensAfter[String(after)] = token
+        return token
+    }
+
+    /// The typed text and the text after the caret with nothing between them, until it is known how likely that is.
+    private func unchangedLine() -> SequenceBatch? {
+        guard isMidLine, fits[required] == nil else { return nil }
+        let typed = TextRules.decodeComplete(required)
+        let head = vocabulary.tokenize(TextRules.trimmingTrailingWhitespace(typed), addSpecial: false).count
+        let tokens = Array(vocabulary.tokenize(typed + request.textAfter, addSpecial: false).prefix(head + 1))
+        return session.batch(of: tokens, room: context.batchCapacity - pending.count)
     }
 
     // MARK: Selection
@@ -323,6 +376,8 @@ final class BeamSearch {
     ) {
         let ranked = LogitMath.topK(logits, k: topK + 16).filter { !vocabulary.isBanned($0.token) }
         guard let best = ranked.first else { return }
+        if isMidLine, beam.bytes != required, !continuesWord(best.token) { recordFit(of: beam, logits: logits, normalizer: normalizer) }
+        if isMidLine, beam.endsSentence { return }
         let bestProbability = exp(Double(best.logit - normalizer))
         let ratio = request.textAfter.isEmpty ? request.tuning.confidenceRatio : request.tuning.midLineConfidenceRatio
         let losesConfidence = beam.probabilityCount > 0 && bestProbability < ratio * beam.meanProbability
@@ -374,19 +429,10 @@ final class BeamSearch {
     private func expandConstrained(
         _ beam: Beam, parent: Int, logits: UnsafeBufferPointer<Float>, normalizer: Float, into children: inout [Beam]
     ) {
-        let remaining = Array(beam.remaining(required))
-        var options: [TokenLogit]
-        if let listed = vocabulary.tokens(satisfying: remaining, limit: Self.constrainedListLimit) {
-            options = listed.map { TokenLogit(token: $0, logit: logits[Int($0)]) }
-        } else {
-            options = LogitMath.topK(logits, k: Self.constrainedScanSize).filter {
-                !vocabulary.isBanned($0.token) && !vocabulary.isEndOfGeneration($0.token)
-                    && pieceSatisfies(vocabulary.piece($0.token), remaining)
-            }
-        }
-        options.sort { $0.logit > $1.logit }
+        let remaining = beam.remaining(required)
+        let options = LogitMath.topK(logits, among: vocabulary.tokens(satisfying: remaining).lazy.map(Int.init), k: topK)
         var parentFinished = false
-        for option in options.prefix(topK) {
+        for option in options {
             let piece = vocabulary.piece(option.token)
             let overflow = piece.dropFirst(remaining.count)
             if overflow.contains(Self.newline) { continue }
@@ -403,7 +449,7 @@ final class BeamSearch {
 
     private func admit(_ child: inout Beam, parent: Beam, parentFinished: inout Bool) -> Bool {
         let text = text(of: child)
-        if doublesSpace(text) { return false }
+        if doublesSpace(text) || text.unicodeScalars.contains("\u{FFFD}") { return false }
         if TextRules.wordUnits(text) > maxWords {
             if !parentFinished {
                 parentFinished = true
@@ -424,6 +470,9 @@ final class BeamSearch {
         if TextRules.repeatsLastBigram(text) { return false }
         guard TextRules.hasWordCharacter(text) else { return true }
         switch TextRules.sentenceEnd(of: text) {
+        case .definite where isMidLine:
+            child.endsSentence = true
+            return true
         case .definite:
             finish(child, trim: false)
             return false
@@ -436,11 +485,24 @@ final class BeamSearch {
     }
 
     private func applyBias(to row: UnsafeMutablePointer<Float>, for beam: Beam) {
-        guard let bias = request.bias, bias.strength != 0, beam.remaining(required).allSatisfy({ $0 == Self.space }) else { return }
+        guard let bias = request.bias, bias.strength != 0 else { return }
+        let remaining = beam.remaining(required)
+        guard remaining.isEmpty || beam.bytes.allSatisfy({ $0 == Self.space }) else { return }
         let recent = prompt.tail + TextRules.decodeComplete(beam.bytes)
-        guard let word = TextRules.lastWord(of: recent), let followers = bias.followers[word.lowercased()] else { return }
-        for (follower, weight) in followers {
+        guard let word = TextRules.lastWord(of: recent) else { return }
+        let key = word.lowercased().replacingOccurrences(of: "’", with: "'")
+        let before = recent.reversed().drop { $0 == " " || $0 == "\t" }.dropFirst(word.count)
+        let phrase = TextRules.lastWord(of: String(before.reversed())).map {
+            $0.lowercased().replacingOccurrences(of: "’", with: "'") + " " + key
+        }
+        guard let followers = phrase.flatMap({ bias.followers[$0] }) ?? bias.followers[key] else { return }
+        let prefix = remaining.drop { $0 == Self.space }
+        var weights: [Int32: Double] = [:]
+        for (follower, weight) in followers where follower.utf8.starts(with: prefix) {
             guard let token = session.firstToken(of: follower) else { continue }
+            weights[token] = max(weight, weights[token] ?? 0)
+        }
+        for (token, weight) in weights {
             row[Int(token)] += Float(bias.strength * log1p(weight))
         }
     }
@@ -512,9 +574,78 @@ final class BeamSearch {
         return LogitMath.normalizedScore(logprob: logprob, tokens: tokens, lengthPenalty: lengthPenalty)
     }
 
-    private func text(of finished: FinishedText) -> String? {
-        guard finished.bytes.count > required.count, finished.bytes.starts(with: required) else { return nil }
-        let text = TextRules.decodeComplete(finished.bytes[required.count...])
+    private var isLineEnd: Bool { inline && request.textAfter.isEmpty }
+
+    private var isMidLine: Bool { inline && !request.textAfter.isEmpty }
+
+    private struct Word {
+        var end: Int
+        var characters: Int
+        /// The probability of the word given the words before it.
+        var chance: Double
+    }
+
+    private func appraised(_ text: String, path: ScoredPath) -> Candidate {
+        guard isLineEnd, request.tuning.ranksByExpectedSavings else { return Candidate(text: text, score: score(path)) }
+        let bytes = Array(text.utf8)
+        let words = words(in: bytes, path: path)
+        let unsureStarts = zip(words, words.dropFirst()).filter { isUnsure($1) }.map {
+            String(decoding: bytes[..<$0.0.end], as: UTF8.self).count
+        }
+        return Candidate(text: text, score: log(expectedSavings(words)), unsureStarts: unsureStarts)
+    }
+
+    private func isUnsure(_ word: Word) -> Bool { word.chance < request.tuning.unsureChance }
+
+    /// Each word's characters times the probability that the text up to the end of that word is what comes next.
+    private func expectedSavings(_ words: [Word]) -> Double {
+        var chance = 1.0
+        return words.reduce(0) { savings, word in
+            chance *= word.chance
+            return savings + chance * Double(word.characters)
+        }
+    }
+
+    private func words(in text: [UInt8], path: ScoredPath) -> [Word] {
+        var words: [Word] = []
+        var logprob = 0.0
+        var characters = 0
+        var start = 0
+        for (end, tokenLogprob) in zip(path.ends, path.logprobs) {
+            let isTyped = end <= anchor
+            let end = min(end - required.count, text.count)
+            if start > 0, start < end, text[start] == Self.space || TextRules.startsWithCJK(text[start..<end]) {
+                words.append(Word(end: start, characters: characters, chance: exp(logprob)))
+                characters = 0
+                logprob = 0
+            }
+            if !isTyped { logprob += tokenLogprob }
+            guard end > start else { continue }
+            characters += text[start..<end].count { $0 & 0xC0 != 0x80 }
+            start = end
+            if start == text.count { break }
+        }
+        return words + [Word(end: text.count, characters: characters, chance: exp(logprob))]
+    }
+
+    /// Whether what shows would stay the same if every live beam went on as well as `lookahead` characters more allow.
+    private func isSettled(lookahead: Double) -> Bool {
+        guard let best = provisional().first.map({ exp($0.score) }) else { return false }
+        return pending.allSatisfy { beam in
+            let text = text(of: beam)
+            guard TextRules.hasWordCharacter(text) else { return false }
+            let words = words(in: Array(text.utf8), path: beam.path)
+            let mayGrow = !words.dropFirst().contains(where: isUnsure)
+            let chance = words.reduce(1) { $0 * $1.chance }
+            return expectedSavings(words) + (mayGrow ? chance * lookahead : 0) <= best
+        }
+    }
+
+    private func text(of finished: FinishedText) -> String? { text(of: finished.bytes) }
+
+    private func text(of bytes: [UInt8]) -> String? {
+        guard bytes.count > required.count, bytes.starts(with: required) else { return nil }
+        let text = TextRules.decodeComplete(bytes[required.count...])
         return TextRules.hasWordCharacter(text) && !doublesSpace(text) ? text : nil
     }
 

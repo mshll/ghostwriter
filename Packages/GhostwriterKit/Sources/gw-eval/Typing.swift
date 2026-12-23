@@ -97,7 +97,7 @@ func simulateTyping(_ options: Options, set: URL) async throws {
             characters: target.count, keystrokes: 0, requests: 0, shown: 0, used: 0, milliseconds: [], late: interval.map { _ in 0 }
         )
         var typed = 0
-        var suggestion: [String] = []
+        var suggestion: [Phrase] = []
         var suggestionUsed = false
         var engineFree = 0.0
         while typed < target.count {
@@ -119,14 +119,14 @@ func simulateTyping(_ options: Options, set: URL) async throws {
                     }
                     if typed == target.count { break }
                 }
-                suggestion = advance(candidates.map { folded($0.text) }.filter { !$0.isEmpty }, by: String(target[issued..<typed]))
+                suggestion = advance(candidates.map { folded($0.phrase) }, by: String(target[issued..<typed]))
                 suggestionUsed = false
                 if !suggestion.isEmpty {
                     result.shown += 1
                     result.scores.append(candidates.first { !$0.text.isEmpty }?.score ?? 0)
                     result.agreement.append(firstWordAgreement(candidates))
                     result.accepted.append(false)
-                    result.words.append(Metrics.units(suggestion[0]).count)
+                    result.words.append(Metrics.units(suggestion[0].shown).count)
                     result.acceptedWords.append(0)
                     result.acceptedInFull.append(false)
                 } else if typed > issued {
@@ -135,7 +135,7 @@ func simulateTyping(_ options: Options, set: URL) async throws {
             }
             let remaining = String(target[typed...])
             var accepted: String?
-            if let best = suggestion.first {
+            if let best = suggestion.first?.shown {
                 let chunk = WordSplitter.nextChunk(of: best, includeTrailingSpace: false, includeTrailingPunctuation: true)
                 accepted = remaining.hasPrefix(best) ? best : !chunk.isEmpty && remaining.hasPrefix(chunk) ? chunk : nil
             }
@@ -144,7 +144,7 @@ func simulateTyping(_ options: Options, set: URL) async throws {
                 result.keystrokes += 1
                 typed += accepted.count
                 result.acceptedWords[shown] += Metrics.units(accepted).count
-                if accepted == suggestion.first { result.acceptedInFull[shown] = true }
+                if accepted == suggestion.first?.text { result.acceptedInFull[shown] = true }
                 suggestion = advance(suggestion, by: accepted)
                 if !suggestionUsed {
                     result.used += 1
@@ -239,8 +239,15 @@ func folded(_ text: String) -> String {
     })
 }
 
-func advance(_ candidates: [String], by typed: String) -> [String] {
-    candidates.compactMap { candidate in
-        candidate.hasPrefix(typed) && candidate.count > typed.count ? String(candidate.dropFirst(typed.count)) : nil
+func folded(_ phrase: Phrase) -> Phrase {
+    Phrase(folded(phrase.text), unsureStarts: phrase.unsureStarts)
+}
+
+func advance(_ candidates: [Phrase], by typed: String) -> [Phrase] {
+    guard !typed.isEmpty else { return candidates.filter { !$0.text.isEmpty } }
+    return candidates.compactMap { candidate in
+        // Replays contain committed characters, never intermediate input method states.
+        guard candidate.text.hasPrefix(typed) else { return nil }
+        return ShownSuggestion.advance(candidate, by: typed)?.rest
     }
 }

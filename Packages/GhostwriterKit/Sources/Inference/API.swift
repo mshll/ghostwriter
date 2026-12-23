@@ -28,16 +28,22 @@ public struct LoadedModelInfo: Sendable, Hashable {
 /// Beam-search knobs; defaults come from gw-eval runs.
 public struct SearchTuning: Sendable, Hashable {
     public var lengthPenalty: Double = 0.7
+    /// Orders line-end suggestions by the characters each is expected to save instead of by length-normalized probability.
+    public var ranksByExpectedSavings = true
     public var probabilityFloor: Double = 0.05
     public var confidenceRatio: Double = 0
     public var midLineConfidenceRatio: Double = 0.7
     public var narrowAfterSteps: Int?
     public var narrowedStopProbability: Double = 0.3
     public var maxCandidates: Int = 6
+    /// How far the best finished score must be ahead of the best live one to end the search; nil runs it to the word limit.
     public var earlyStopMargin: Double? = 0
-    public var midLineContextTokens: Int = 1
+    /// At line end, a word less likely than this, given the words before it, waits to show until they are accepted or typed.
+    public var unsureChance: Double = CompletionLength.medium.unsureChance
+    /// At line end, the characters a live beam that is still sure is taken to add if its text so far is right. The
+    /// search ends when no live beam can then pass the best suggestion; nil runs it to the word limit.
+    public var lineEndLookahead: Double? = 3
     public var blocksEchoes: Bool = true
-    public var midLineCandidates: Int = 3
     public var midLineWordBonus: Double = 2
     public var midLineMargin: Double = 0
     /// Beam width when text follows the caret; nil keeps the request's width.
@@ -53,6 +59,7 @@ public struct CompletionRequest: Sendable, Hashable {
     /// Full prompt; ends with the text before the caret minus `partialWord`.
     public var prompt: String
     public var partialWord: String
+    public var localSuffix: String?
     public var textAfter: String
     public var maxWords: Int
     public var mode: Mode
@@ -63,12 +70,13 @@ public struct CompletionRequest: Sendable, Hashable {
     public var stopStrings: [String]
 
     public init(
-        prompt: String, partialWord: String = "", textAfter: String = "", maxWords: Int,
+        prompt: String, partialWord: String = "", localSuffix: String? = nil, textAfter: String = "", maxWords: Int,
         mode: Mode = .inline, beams: Int = 6, topK: Int = 20, bias: TokenBias? = nil,
         tuning: SearchTuning = SearchTuning(), stopStrings: [String] = []
     ) {
         self.prompt = prompt
         self.partialWord = partialWord
+        self.localSuffix = localSuffix
         self.textAfter = textAfter
         self.maxWords = maxWords
         self.mode = mode
@@ -94,10 +102,15 @@ public struct Candidate: Sendable, Hashable {
     /// Text to insert at the caret (excludes the already-typed partial word).
     public var text: String
     public var score: Double
+    /// See `Phrase.unsureStarts`.
+    public var unsureStarts: [Int]
 
-    public init(text: String, score: Double) {
+    public var phrase: Phrase { Phrase(text, unsureStarts: unsureStarts) }
+
+    public init(text: String, score: Double, unsureStarts: [Int] = []) {
         self.text = text
         self.score = score
+        self.unsureStarts = unsureStarts
     }
 }
 
@@ -122,6 +135,8 @@ public struct EngineUnit: Sendable {
     public var milliseconds: Double
     public var publications: [Publication]
     public var staged = false
+    /// The number of tokens in each decode, for an engine that steps manually.
+    public var batches: [Int] = []
 }
 
 public struct GenerationStats: Sendable, Hashable {
@@ -131,7 +146,6 @@ public struct GenerationStats: Sendable, Hashable {
     public var prefillMilliseconds = 0.0
     public var steps = 0
     public var searchMilliseconds = 0.0
-    public var rerankMilliseconds = 0.0
     public var totalMilliseconds = 0.0
 
     public init() {}
