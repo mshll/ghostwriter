@@ -228,7 +228,7 @@ import Testing
         #expect(last?.candidates.first?.text.hasPrefix(" red car") == true)
     }
 
-    @Test func midLineFollowsAndReranks() async throws {
+    @Test func midLineFollowsTypedText() async throws {
         let toy = await ToyEngine.make()
         _ = await toy.settle(.toy("i saw the", after: " over the lazy dog."))
         let tokens = toy.context.decodedTokens
@@ -244,24 +244,22 @@ import Testing
         #expect(toy.context.decodedTokens - tokens < fresh.context.decodedTokens)
     }
 
-    private func rerankKeeps(_ text: String, for request: CompletionRequest) throws -> Bool {
+    /// How much more likely the line is with `insertion` in it than without, straight from the model.
+    private func gain(of insertion: String, in request: CompletionRequest) -> Double {
         let language = ToyLanguage()
-        let session = Session(
-            vocabulary: language.vocabulary(), context: FakeContext(language: language), maxBeams: CompletionEngine.maxBeams,
-            sequences: CompletionEngine.sequenceCount, rowSlots: BeamSearch.parkLimit
-        )
-        var stats = GenerationStats()
-        let prompt = session.prepare(prompt: request.prompt, partialWord: request.partialWord, stats: &stats)
-        try session.prefill(prompt.tokens, abort: AbortSignal(), stats: &stats)
-        var totals: [[Int32]: Double] = [:]
-        let kept = try session.rerankMidLine(
-            [Candidate(text: text, score: 0)], required: prompt.required, textAfter: request.textAfter, tuning: request.tuning,
-            totals: &totals
-        )
-        return !kept.isEmpty
+        func logprob(_ text: String) -> Double {
+            let prompt = language.tokenize(TextRules.trimmingTrailingWhitespace(request.prompt), addSpecial: true)
+            let head = language.tokenize(request.prompt + request.partialWord + text, addSpecial: true).count
+            let tokens = language.tokenize(request.prompt + request.partialWord + text + request.textAfter, addSpecial: true)
+            return (prompt.count...head).reduce(0) { total, index in
+                let row = language.logits(after: Array(tokens[..<index])).map(Double.init)
+                return total + row[Int(tokens[index])] - log(row.map(exp).reduce(0, +))
+            }
+        }
+        return logprob(insertion) + request.tuning.midLineWordBonus * TextRules.wordUnits(insertion) - logprob("")
     }
 
-    @Test func midLineStreamsOnlyWhatTheRerankKeeps() async throws {
+    @Test func midLineStreamsOnlyWhatFitsBetterThanNothing() async throws {
         let toy = await ToyEngine.make()
         let request = CompletionRequest.toy("i saw the", after: " over the lazy dog.")
         let subscription = toy.engine.suggestions(for: request)
@@ -277,7 +275,8 @@ import Testing
         #expect(try #require(firstShown) < units)
         #expect(updates.contains { !$0.isFinal })
         for candidate in updates.flatMap(\.candidates) {
-            #expect(try rerankKeeps(candidate.text, for: request), "\(candidate.text)")
+            #expect(abs(candidate.score - gain(of: candidate.text, in: request)) < 1e-3, "\(candidate.text)")
+            #expect(candidate.score > 0)
         }
 
         let fresh = await ToyEngine.make()
@@ -476,9 +475,10 @@ import Testing
         #expect(!TextRules.endsWithSpaceAfterText(""))
     }
 
-    @Test func randomEditsKeepTheKVBookkeepingConsistent() async throws {
+    @Test(arguments: UInt64(0)..<20)
+    func randomEditsKeepTheKVBookkeepingConsistent(seed: UInt64) async throws {
         let toy = await ToyEngine.make()
-        var generator = SplitMix(seed: 7)
+        var generator = SplitMix(seed: seed)
         var text = "i saw the"
         var stages = 0
         let staged = Atomic<Int>(0)

@@ -782,7 +782,7 @@ final class CompletionCoordinator {
             let candidates = try await services.engine.complete(request, onPartial: onPartial)
             let done = ContinuousClock.now
             let stats = await services.engine.lastStats
-            Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public), rerank \(Int(stats.rerankMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
+            Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
             guard !Task.isCancelled else { return }
             present(candidates.map(\.phrase), from: snapshot, kind: mode == .draft ? .draft : .completion)
         } catch is CancellationError {

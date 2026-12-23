@@ -86,7 +86,7 @@ At line end, a leading token that ends in a Chinese or Japanese character can ap
 
 A suggestion shows as soon as its first word is known. A shown suggestion grows while the search continues, and a newer phrase only has to agree with the part that shows. Alternatives stay available if the next letters match one of them.
 
-**Mid-line.** In the middle of a line, a candidate must fit the text after the caret. Each candidate is scored together with the first token after the caret, and must score better than inserting nothing. These scores are decoded in the same batch as the next beam step. The search keeps 4 beams instead of 6 here: a decode of up to 8 tokens takes about 40 ms, and one of 9 or more takes 70 ms or more (`gw-eval --decode-curve`), so fewer beams and shorter scores keep more steps under that limit.
+**Mid-line.** In the middle of a line, a candidate must fit the text after the caret. Each candidate is scored together with the first token after the caret, and must score better than inserting nothing. The beam step that decodes a candidate's last token already tells how likely every next token is, the one after the caret included, so the score costs no decode of its own and a word can show one step after the search finds it. Only the line without a suggestion needs a few tokens more, once per key press, in the batch of the next beam step. The search keeps 4 beams instead of 6 here: a decode of up to 8 tokens takes about 40 ms, and one of 9 or more takes 70 ms or more (`gw-eval --decode-curve`).
 
 **Drafts.** A long draft streams the text that all live beams have in common, cut to whole words. Streamed words never change.
 

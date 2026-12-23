@@ -88,6 +88,19 @@ func simulateClocked(_ options: Options, set: URL, mode: EngineMode) async throw
     }
 }
 
+enum UnitCost {
+    /// Median milliseconds of a decode by its number of tokens, Gemma 4 E2B Q5_K_M on an M1 Pro (`--decode-curve`).
+    private static let curve = [23.4, 35.3, 35.5, 35.9, 36.4, 37.2, 38.4, 39.5, 69.0, 69.9, 71.1, 72.2, 73.6, 75.0, 76.7, 78.1]
+    private static let overhead = 1.0
+    private static let perToken = 1.2
+
+    static func milliseconds(of batches: [Int]) -> Double {
+        batches.reduce(overhead) { total, tokens in
+            total + (tokens <= curve.count ? curve[max(tokens, 1) - 1] : curve[curve.count - 1] + Double(tokens - curve.count) * perToken)
+        }
+    }
+}
+
 enum EngineMode: String {
     case continuous
     case economy
@@ -102,6 +115,12 @@ private struct ClockedRow {
 
     private var engine: CompletionEngine { harness.engine }
 
+    private func runUnit() async -> EngineUnit? {
+        guard var unit = await engine.runUnit() else { return nil }
+        if harness.options.fixedCosts { unit.milliseconds = UnitCost.milliseconds(of: unit.batches) }
+        return unit
+    }
+
     func run() async throws -> ClockedResult {
         let target = Array(folded(row.truth ?? ""))
         var result = ClockedResult(
@@ -110,7 +129,7 @@ private struct ClockedRow {
         )
         await engine.clearCache()
         _ = engine.suggestions(for: try harness.request(for: row, before: String(row.before.dropLast())))
-        while await engine.runUnit() != nil {}
+        while await runUnit() != nil {}
 
         var typed = 0
         var visible: [Phrase] = []
@@ -214,7 +233,7 @@ private struct ClockedRow {
                 }
                 if clock < nextKeystroke {
                     try deliver(until: clock)
-                    guard let unit = await engine.runUnit() else {
+                    guard let unit = await runUnit() else {
                         clock = readSubmits ? min(nextKeystroke, nextRead) : nextKeystroke
                         continue
                     }
@@ -227,7 +246,7 @@ private struct ClockedRow {
                 }
                 try deliver(until: nextKeystroke)
             } else {
-                while let unit = await engine.runUnit() {
+                while let unit = await runUnit() {
                     clock += unit.milliseconds
                     result.busy += unit.milliseconds
                     result.units += 1
@@ -298,7 +317,7 @@ private struct ClockedRow {
             result.censored.append(true)
         }
         result.elapsed = end
-        while await engine.runUnit() != nil {}
+        while await runUnit() != nil {}
         return result
     }
 }

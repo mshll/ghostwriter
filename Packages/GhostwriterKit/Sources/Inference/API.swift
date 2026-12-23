@@ -43,9 +43,7 @@ public struct SearchTuning: Sendable, Hashable {
     /// At line end, the characters a live beam that is still sure is taken to add if its text so far is right. The
     /// search ends when no live beam can then pass the best suggestion; nil runs it to the word limit.
     public var lineEndLookahead: Double? = 3
-    public var midLineContextTokens: Int = 1
     public var blocksEchoes: Bool = true
-    public var midLineCandidates: Int = 3
     public var midLineWordBonus: Double = 2
     public var midLineMargin: Double = 0
     /// Beam width when text follows the caret; nil keeps the request's width.
@@ -137,6 +135,8 @@ public struct EngineUnit: Sendable {
     public var milliseconds: Double
     public var publications: [Publication]
     public var staged = false
+    /// The number of tokens in each decode, for an engine that steps manually.
+    public var batches: [Int] = []
 }
 
 public struct GenerationStats: Sendable, Hashable {
@@ -146,7 +146,6 @@ public struct GenerationStats: Sendable, Hashable {
     public var prefillMilliseconds = 0.0
     public var steps = 0
     public var searchMilliseconds = 0.0
-    public var rerankMilliseconds = 0.0
     public var totalMilliseconds = 0.0
 
     public init() {}

@@ -192,7 +192,6 @@ func evaluate(_ options: Options, set: URL) async throws {
         result.prefillMilliseconds = cold.stats.prefillMilliseconds
         result.steps = cold.stats.steps
         result.searchMilliseconds = cold.stats.searchMilliseconds
-        result.rerankMilliseconds = cold.stats.rerankMilliseconds
 
         if options.warm, !options.draft, let typed = (row.truth ?? row.reference)?.first {
             let warm = try await harness.timed(harness.request(for: row, before: row.before + String(typed)))
@@ -234,7 +233,6 @@ func evaluate(_ options: Options, set: URL) async throws {
         latency cold p50/p95 \(format(summary.coldP50, 0)) / \(format(summary.coldP95, 0)) ms
         latency warm p50/p95 \(format(summary.warmP50, 0)) / \(format(summary.warmP95, 0)) ms
         prefill \(format(summary.prefillTokensPerSecond, 0)) tok/s   step \(format(summary.stepMilliseconds)) ms   steps/row \(format(summary.meanSteps))
-        mid-line rerank p50/p95 \(format(summary.rerankP50)) / \(format(summary.rerankP95)) ms
         """)
 
     if options.draft {
@@ -252,6 +250,7 @@ func evaluate(_ options: Options, set: URL) async throws {
 struct KeystrokeSample {
     var milliseconds: Double
     var stats: GenerationStats
+    var isMidLine = false
 }
 
 func bench(_ options: Options, set: URL) async throws {
@@ -276,7 +275,7 @@ func bench(_ options: Options, set: URL) async throws {
         for count in 1...max(typed.count, 1) {
             let request = try harness.request(for: row, before: row.before + String(typed.prefix(count)), screenText: screen)
             let result = try await harness.timed(request)
-            steady.append(KeystrokeSample(milliseconds: result.milliseconds, stats: result.stats))
+            steady.append(KeystrokeSample(milliseconds: result.milliseconds, stats: result.stats, isMidLine: !request.textAfter.isEmpty))
         }
 
         var tasks: [(Task<[Candidate], any Error>, ContinuousClock.Instant)] = []
@@ -321,7 +320,7 @@ func bench(_ options: Options, set: URL) async throws {
         func mean(_ value: (GenerationStats) -> Double) -> String { format(samples.map { value($0.stats) }.reduce(0, +) / Double(max(samples.count, 1))) }
         print("""
             \(name): n \(samples.count)  p50 \(format(Metrics.percentile(ms, 0.5), 0)) ms  p95 \(format(Metrics.percentile(ms, 0.95), 0)) ms
-              mean breakdown: tokenize \(mean { $0.tokenizeMilliseconds }) ms, prompt \(mean { Double($0.promptTokens) }) tok of which decoded \(mean { Double($0.promptTokens - $0.reusedTokens) }) in \(mean { $0.prefillMilliseconds }) ms, search \(mean { $0.searchMilliseconds }) ms over \(mean { Double($0.steps) }) steps (\(format(samples.map { $0.stats.searchMilliseconds }.reduce(0, +) / Double(max(1, samples.map { $0.stats.steps }.reduce(0, +))))) ms/step), rerank \(mean { $0.rerankMilliseconds }) ms
+              mean breakdown: tokenize \(mean { $0.tokenizeMilliseconds }) ms, prompt \(mean { Double($0.promptTokens) }) tok of which decoded \(mean { Double($0.promptTokens - $0.reusedTokens) }) in \(mean { $0.prefillMilliseconds }) ms, search \(mean { $0.searchMilliseconds }) ms over \(mean { Double($0.steps) }) steps (\(format(samples.map { $0.stats.searchMilliseconds }.reduce(0, +) / Double(max(1, samples.map { $0.stats.steps }.reduce(0, +))))) ms/step)
             """)
     }
     print("beams \(options.beams), max words \(options.maxWords), confidence \(options.tuning.confidenceRatio), early stop \(options.tuning.earlyStopMargin.map { format($0) } ?? "off")")
@@ -329,8 +328,8 @@ func bench(_ options: Options, set: URL) async throws {
     let coldRates = cold.map { Double($0.stats.promptTokens - $0.stats.reusedTokens) / $0.stats.prefillMilliseconds * 1000 }
     print("  cold prefill median \(format(Metrics.percentile(coldRates, 0.5), 0)) tok/s")
     describe("steady typing (+1 char, awaited)", steady)
-    describe("  of which end of line", steady.filter { $0.stats.rerankMilliseconds == 0 })
-    describe("  of which mid-line", steady.filter { $0.stats.rerankMilliseconds > 0 })
+    describe("  of which end of line", steady.filter { !$0.isMidLine })
+    describe("  of which mid-line", steady.filter(\.isMidLine))
     for (name, samples) in zip(["prefill", "search"], cancelLatency) {
         print("cancel during \(name): n \(samples.count)  p50 \(format(Metrics.percentile(samples, 0.5), 0)) ms  max \(format(samples.max() ?? 0, 0)) ms until CancellationError")
     }

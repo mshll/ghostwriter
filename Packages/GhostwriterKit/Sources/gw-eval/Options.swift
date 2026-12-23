@@ -47,6 +47,7 @@ struct Options {
     var swapAt = 2
     var readLag = 0.0
     var finalOnly = false
+    var fixedCosts = false
     var wordKeyOnly = false
     var pause = 1500.0
     var pauseTyped = 6
@@ -66,7 +67,7 @@ struct Options {
     static let usage = """
         usage: gw-eval --set <jsonl> [--model <gguf>] [--variant <name>] [--beams N] [--top-k N] [--max-words N (inline: medium length, draft: 80)]
                        [--length-penalty X] [--floor X] [--confidence X] [--midline-confidence X] [--early-stop X] [--unsure-chance P] [--stop-lookahead X] [--narrow-after N] [--narrow-stop P]
-                       [--midline-bonus X] [--midline-margin X] [--midline-tokens N] [--midline-candidates N] [--no-echo-guard]
+                       [--midline-bonus X] [--midline-margin X] [--no-echo-guard]
                        [--midline-beams N (0: as --beams)]
                        [--limit N] [--no-warm] [--no-after-section] [--no-screen] [--reverse-screen] [--screen-tokens N] [--total-tokens N] [--before-slack N] [--prompt standard|bare|no-preamble|no-environment] [--no-stop-strings] [--mode inline|draft] [--verbose] [--json out.json]
                        [--first-shown]   (score the first suggestion streamed, not the final one)
@@ -80,6 +81,7 @@ struct Options {
                        [--engine continuous|economy|oneshot]   (clocked keystrokes through the engine's suggestion stream)
                        [--read-lag <ms>]   (with --engine continuous|economy: typed text reaches the engine, and new suggestions the screen, at the field read)
                        [--final-only]   (show only finished searches, none of the text streamed before)
+                       [--fixed-costs]   (with --engine: advance the clock by the usual cost of each decode, not its measured time)
                        [--word-key-only]   (with --engine: accept one word per key press, never the whole suggestion)
                gw-eval --typing --foundation --set <jsonl> [--limit N] [--verbose]   (the same with Apple's on-device model)
                gw-eval --pause <ms> --set <jsonl> [--pause-typed N (6)] [--typing-speed N] [--read-lag <ms>] [--final-only] [--json out.json]
@@ -184,6 +186,7 @@ struct Options {
                 options.engineMode = mode
             case "--foundation": options.backend = .foundation
             case "--final-only": options.finalOnly = true
+            case "--fixed-costs": options.fixedCosts = true
             case "--word-key-only": options.wordKeyOnly = true
             case "--pause":
                 let x: Double = try number(flag)
@@ -232,9 +235,6 @@ struct Options {
             case "--midline-bonus":
                 let x: Double = try number(flag)
                 overrides.append { $0.midLineWordBonus = x }
-            case "--midline-tokens":
-                let x: Int = try number(flag)
-                overrides.append { $0.midLineContextTokens = x }
             case "--midline-confidence":
                 let x: Double = try number(flag)
                 overrides.append { $0.midLineConfidenceRatio = x }
@@ -255,9 +255,6 @@ struct Options {
                 overrides.append { $0.lineEndLookahead = x < 0 ? nil : x }
             case "--no-echo-guard":
                 overrides.append { $0.blocksEchoes = false }
-            case "--midline-candidates":
-                let x: Int = try number(flag)
-                overrides.append { $0.midLineCandidates = x }
             case "--midline-beams":
                 let x: Int = try number(flag)
                 guard x >= 0 else { throw UsageError("--midline-beams must be 0 or more") }

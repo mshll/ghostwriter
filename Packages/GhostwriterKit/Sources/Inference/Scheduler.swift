@@ -28,9 +28,6 @@ final class Scheduler {
     private var prepared: (id: Int, prompt: PreparedPrompt)?
     private var publications: [Publication] = []
     private var lastPublished: [Candidate] = []
-    private var rerankTotals: [[Int32]: Double] = [:]
-    private var rerankVersion = -1
-    private var midLineScored: [[UInt8]] = []
     var collectsPublications = false
     var lastSubmitted: ContinuousClock.Instant? { target?.submitted }
 
@@ -78,22 +75,16 @@ final class Scheduler {
                 return true
             }
             if search.isDone {
-                try finish(search)
+                finish(search)
             } else {
-                var batch = streamsMidLine ? pendingRerank(for: search) : nil
                 do {
-                    let offset = try search.step(extra: batch?.entries ?? [])
-                    if let decoded = batch {
-                        batch = nil
-                        try session.collect(decoded, offset: offset, into: &rerankTotals)
-                    }
+                    try search.step()
                 } catch {
-                    if let batch { session.discard(batch) }
                     drop()
                     throw error
                 }
-                if search.isDone, target.request.textAfter.isEmpty {
-                    try finish(search)
+                if search.isDone {
+                    finish(search)
                 } else {
                     publishCurrent(of: search)
                 }
@@ -132,11 +123,10 @@ final class Scheduler {
         prepared = nil
         let search = BeamSearch(session: session, request: target.request, prompt: prompt, abort: abort, parks: target.request.tuning.reusesBeams)
         self.search = search
-        midLineScored = []
         try search.start()
         if target.request.textAfter.isEmpty {
             if search.isDone {
-                try finish(search)
+                finish(search)
             } else if target.request.localSuffix != nil || (target.automaticStart && search.leaderEndsInCJK) {
                 publishCurrent(of: search)
             }
@@ -144,96 +134,14 @@ final class Scheduler {
     }
 
     private func publishCurrent(of search: BeamSearch) {
-        let midLine = !(target?.request.textAfter.isEmpty ?? true)
-        if search.isDone, !midLine || finalRerankIsScored(search) {
-            do {
-                try finish(search)
-            } catch {
-                log.error("Publishing failed: \(error.localizedDescription, privacy: .public)")
-            }
-            return
-        }
-        guard target?.request.tuning.reusesBeams == true, !search.isDone else { return }
-        var candidates = search.provisional()
-        if midLine, let request = target?.request { candidates = keptMidLine(candidates, of: search, request: request) }
+        guard !search.isDone else { return finish(search) }
+        guard target?.request.tuning.reusesBeams == true else { return }
+        let candidates = search.provisional()
         if !candidates.isEmpty, candidates != lastPublished { publish(candidates, final: false) }
     }
 
-    /// The current mid-line candidates and earlier-scored ones that a current candidate still extends, as far as
-    /// the rerank has kept them, best gain first. One that ends a sentence waits for the final rerank, which
-    /// weighs it against every candidate: inserted text rarely ends one.
-    private func keptMidLine(_ current: [Candidate], of search: BeamSearch, request: CompletionRequest) -> [Candidate] {
-        guard let plan = session.midLinePlan(current, required: search.required, textAfter: request.textAfter, tuning: request.tuning)
-        else { return current }
-        resetRerankTotals(for: search)
-        var kept = session.kept(plan, totals: rerankTotals, tuning: request.tuning)
-        let held = midLineScored.compactMap { bytes -> Candidate? in
-            guard bytes.count > search.required.count, bytes.starts(with: search.required) else { return nil }
-            let text = TextRules.decodeComplete(bytes[search.required.count...])
-            let stem = TextRules.trimmingTrailingWhitespace(text)
-            let extended = current.contains {
-                $0.text.hasPrefix(stem) && !TextRules.continuesWord(String($0.text.dropFirst(stem.count)))
-            }
-            guard !stem.isEmpty, extended else { return nil }
-            return Candidate(text: text, score: 0)
-        }
-        var all = request.tuning
-        all.midLineCandidates = held.count
-        if !held.isEmpty, let heldPlan = session.midLinePlan(held, required: search.required, textAfter: request.textAfter, tuning: all) {
-            kept += session.kept(heldPlan, totals: rerankTotals, tuning: request.tuning)
-        }
-        var seen = Set<String>()
-        return kept.sorted { $0.score > $1.score }
-            .filter { seen.insert($0.text).inserted && TextRules.sentenceEnd(of: TextRules.trimmingTrailingWhitespace($0.text)) == .none }
-            .prefix(max(request.tuning.maxCandidates, 1)).map { $0 }
-    }
-
-    private var streamsMidLine: Bool {
-        guard let request = target?.request else { return false }
-        return !request.textAfter.isEmpty && request.tuning.reusesBeams
-    }
-
-    private func pendingRerank(for search: BeamSearch) -> RerankBatch? {
-        guard let target, let plan = session.midLinePlan(
-            search.provisional(), required: search.required, textAfter: target.request.textAfter, tuning: target.request.tuning
-        ), !plan.candidates.isEmpty else { return nil }
-        resetRerankTotals(for: search)
-        for candidate in plan.candidates {
-            let bytes = search.required + Array(candidate.text.utf8)
-            if !midLineScored.contains(bytes) { midLineScored.append(bytes) }
-        }
-        if midLineScored.count > 64 { midLineScored.removeFirst(midLineScored.count - 64) }
-        let missing = session.unscored(plan, in: rerankTotals)
-        let limit = session.freeSequenceCount - search.sequencesNeeded
-        guard !missing.isEmpty, limit > 0 else { return nil }
-        return session.rerankBatch(Array(missing.prefix(limit)), room: search.batchRoom)
-    }
-
-    private func finalRerankIsScored(_ search: BeamSearch) -> Bool {
-        guard let target, let plan = session.midLinePlan(
-            search.ranked(), required: search.required, textAfter: target.request.textAfter, tuning: target.request.tuning
-        ), !plan.candidates.isEmpty else { return true }
-        resetRerankTotals(for: search)
-        return session.unscored(plan, in: rerankTotals).isEmpty
-    }
-
-    private func resetRerankTotals(for search: BeamSearch) {
-        guard rerankVersion != search.rootVersion || rerankTotals.count > 512 else { return }
-        rerankTotals = [:]
-        rerankVersion = search.rootVersion
-    }
-
-    private func finish(_ search: BeamSearch) throws {
-        guard let target else { return }
-        var candidates = search.ranked()
-        if !target.request.textAfter.isEmpty, !candidates.isEmpty {
-            resetRerankTotals(for: search)
-            candidates = try session.rerankMidLine(
-                candidates, required: search.required, textAfter: target.request.textAfter, tuning: target.request.tuning,
-                totals: &rerankTotals
-            )
-        }
-        publish(candidates, final: true)
+    private func finish(_ search: BeamSearch) {
+        publish(search.ranked(), final: true)
         end()
     }
 
@@ -255,7 +163,6 @@ final class Scheduler {
     private func drop() {
         search?.release()
         search = nil
-        midLineScored = []
     }
 
     private func relation(of request: CompletionRequest, to search: BeamSearch) -> Relation {

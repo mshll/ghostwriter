@@ -101,6 +101,11 @@ protocol DecodeContext: AnyObject {
     func copySequence(_ source: Int32, to destination: Int32)
     func maxPosition(sequence: Int32) -> Int
     func clearAll()
+    func takeDecodedBatches() -> [Int]
+}
+
+extension DecodeContext {
+    func takeDecodedBatches() -> [Int] { [] }
 }
 
 final class LlamaContext: DecodeContext {
@@ -111,6 +116,8 @@ final class LlamaContext: DecodeContext {
     let batchCapacity: Int
     let microBatchSize: Int
     let contextSize: Int
+    var recordsBatches = false
+    private var decodedBatches: [Int] = []
 
     init(model: LlamaModel, config: EngineConfig, sequences: Int, abort: AbortSignal) throws {
         let microBatch = config.microBatchSize ?? (ProcessInfo.processInfo.physicalMemory < 20 << 30 ? 256 : 512)
@@ -153,6 +160,7 @@ final class LlamaContext: DecodeContext {
 
     func decode(_ entries: [DecodeEntry]) throws {
         precondition(entries.count <= batchCapacity, "batch overflow")
+        if recordsBatches { decodedBatches.append(entries.count) }
         for (index, entry) in entries.enumerated() {
             batch.token[index] = entry.token
             batch.pos[index] = Int32(entry.position)
@@ -187,6 +195,11 @@ final class LlamaContext: DecodeContext {
 
     func maxPosition(sequence: Int32) -> Int {
         Int(llama_memory_seq_pos_max(memory, sequence))
+    }
+
+    func takeDecodedBatches() -> [Int] {
+        defer { decodedBatches = [] }
+        return decodedBatches
     }
 
     func clearAll() {
