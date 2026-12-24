@@ -252,14 +252,20 @@ public actor CompletionEngine {
     }
 
     public nonisolated func score(prompt: String, continuation: String) async throws -> ContinuationScore {
-        try await score(prompt: prompt, continuation: continuation, ticket: abort.ticket)
+        try await scores(prompt: prompt, continuations: [continuation], ticket: abort.ticket).first.flatMap { $0 }
+            ?? ContinuationScore(logprob: 0, characters: 0, tokens: 0)
     }
 
-    private func score(prompt: String, continuation: String, ticket: Int) throws -> ContinuationScore {
+    /// The log probability of each text as the continuation of `prompt`, scored together; nil for a text too long to score.
+    public nonisolated func logprobs(of continuations: [String], after prompt: String) async throws -> [Double?] {
+        try await scores(prompt: prompt, continuations: continuations, ticket: abort.ticket).map { $0?.logprob }
+    }
+
+    private func scores(prompt: String, continuations: [String], ticket: Int) throws -> [ContinuationScore?] {
         guard let session else { throw InferenceError.notLoaded }
         scheduler?.reset()
         abort.begin(ticket)
-        return try session.score(prompt: prompt, continuation: continuation, abort: abort)
+        return try session.scores(prompt: prompt, continuations: continuations, abort: abort)
     }
 
     /// The greedy continuation of `prompt` to the end of its line, decoded faster when it mostly copies `draft`.
