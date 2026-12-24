@@ -21,6 +21,7 @@ final class AppServices {
     let cotypist: CotypistImporter
     let updaterController: SPUStandardUpdaterController
     private let updateReminder: UpdateReminder
+    @ObservationIgnored var onWritingErased: (() -> Void)?
 
     init(preferences: Preferences, appState: AppState) {
         let memory = Self.openMemory(appState: appState)
@@ -42,6 +43,11 @@ final class AppServices {
             appState.foundationModelsUnavailableReason = "Apple Intelligence is off (debug launch argument)."
         }
         #endif
+    }
+
+    func eraseWriting(bundleID: String?) throws {
+        defer { onWritingErased?() }
+        try memory?.eraseWriting(bundleID: bundleID)
     }
 
     func statisticsDidChange(in appState: AppState) {

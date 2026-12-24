@@ -84,9 +84,8 @@ struct PrivacyPane: View {
     }
 
     private func erase() {
-        guard let memory = services.memory else { return }
         do {
-            try memory.eraseWriting(bundleID: nil)
+            try services.eraseWriting(bundleID: nil)
             errorMessage = nil
         } catch {
             Self.log.error("Erasing writing failed: \(error.localizedDescription, privacy: .public)")

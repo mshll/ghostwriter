@@ -129,6 +129,7 @@ final class CompletionCoordinator {
         keys.onModifiers = { [weak self] change in self?.modifiersChanged(change) }
         power.onChange = { [weak self] in self?.models.reconcile() }
         models.onReady = { [weak self] in self?.restageAfterLoad() }
+        services.onWritingErased = { [weak self] in self?.models.forgetSections() }
         BackgroundSampling.isAllowed = { [weak self] in self?.preferences.ocrEnabled ?? false }
         power.start()
         models.start()
@@ -340,6 +341,7 @@ final class CompletionCoordinator {
         cancelGeneration()
         field = nil
         context = nil
+        models.forgetSections()
         contextTask?.cancel()
         contextTask = nil
         typedTail = ""
@@ -922,6 +924,7 @@ final class CompletionCoordinator {
                 guard self.contextTask == task else { return }
             }
             self.context = loaded
+            self.models.forgetSections()
             Self.log.info("Context loaded: screen \(loaded.screenText?.count ?? 0, privacy: .public) chars, left window \(loaded.recentWindow?.text.count ?? 0, privacy: .public) chars, \(loaded.examples.count, privacy: .public) examples")
             if !refreshScreen, let current = self.field {
                 self.prewarm(current, context: loaded)
@@ -938,6 +941,7 @@ final class CompletionCoordinator {
         await stage(next)
         guard contextTask == session, context != nil else { return }
         context?.screenText = text
+        models.forgetSections()
         Self.log.info("Swapped in screen text from OCR: \(previous, privacy: .public) -> \(text.count, privacy: .public) chars")
     }
 
@@ -981,6 +985,7 @@ final class CompletionCoordinator {
             guard self.field?.id == snapshot.id, self.context != nil else { return }
             self.context?.examples = examples
             self.context?.erasureCount = erasures
+            self.models.forgetSections()
             Self.log.info("Swapped in \(examples.count, privacy: .public) refreshed examples")
         }
     }

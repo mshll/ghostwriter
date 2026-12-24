@@ -74,6 +74,10 @@ final class ModelController {
         memoryPressure = source
     }
 
+    func forgetSections() {
+        builder?.forgetSections()
+    }
+
     func reconcile() {
         let choice = ModelChoice.choose(
             active: services.models.activeModel,
