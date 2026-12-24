@@ -28,6 +28,8 @@ struct ClockedResult: Encodable {
     var elapsed: Double
     var units: Int
     var unitMilliseconds: [Double] = []
+    /// From each request to the engine's first answer to it, or to a later request that replaced it.
+    var answerMilliseconds: [Double] = []
     var requests: Int
 }
 
@@ -80,6 +82,8 @@ func simulateClocked(_ options: Options, set: URL, mode: EngineMode) async throw
     let columns = " rows   saved  useful  words  single    gaps  wait50 wait95    late  ready100    busy    bad   right   whole  flicker%  unit50 unit95"
     printGroups("lang", results, key: \.lang, columns: columns, line: line)
     printGroups("kind", results, key: { $0.midLine ? "midline" : "lineend" }, columns: columns, line: line)
+    let answers = results.flatMap(\.answerMilliseconds)
+    print("engine answers \(answers.count): p50 \(format(Metrics.percentile(answers, 0.5), 0)) ms, p99 \(format(Metrics.percentile(answers, 0.99), 0)) ms, max \(format(answers.max(), 0)) ms, over 100 ms \(answers.filter { $0 > 100 }.count), over 300 ms \(answers.filter { $0 > 300 }.count)")
     if let json = options.json {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -149,6 +153,7 @@ private struct ClockedRow {
             }
         }
         var requests: [Int: (typed: Int, at: Double)] = [:]
+        var unanswered: [(id: Int, at: Double)] = []
         var inFlight: Int?
         var followUp = false
         var openWaits: [Double] = []
@@ -165,8 +170,19 @@ private struct ClockedRow {
                 automaticStart: mode != .oneshot && visible.isEmpty && !accepted
             )
             requests[subscription.id] = (typed, time)
+            unanswered.append((subscription.id, time))
             inFlight = subscription.id
             result.requests += 1
+        }
+
+        func note(_ unit: EngineUnit) {
+            clock += unit.milliseconds
+            result.busy += unit.milliseconds
+            result.units += 1
+            result.unitMilliseconds.append(unit.milliseconds)
+            guard let latest = unit.publications.map(\.request).max() else { return }
+            result.answerMilliseconds += unanswered.filter { $0.id <= latest }.map { clock - $0.at }
+            unanswered.removeAll { $0.id <= latest }
         }
 
         func apply(_ publication: Publication, at time: Double) throws {
@@ -237,20 +253,14 @@ private struct ClockedRow {
                         clock = readSubmits ? min(nextKeystroke, nextRead) : nextKeystroke
                         continue
                     }
-                    clock += unit.milliseconds
-                    result.busy += unit.milliseconds
-                    result.units += 1
-                    result.unitMilliseconds.append(unit.milliseconds)
+                    note(unit)
                     pending += unit.publications.map { (clock, $0) }
                     continue
                 }
                 try deliver(until: nextKeystroke)
             } else {
                 while let unit = await runUnit() {
-                    clock += unit.milliseconds
-                    result.busy += unit.milliseconds
-                    result.units += 1
-                    result.unitMilliseconds.append(unit.milliseconds)
+                    note(unit)
                     for publication in unit.publications { try apply(publication, at: clock) }
                 }
                 nextKeystroke = clock
@@ -316,6 +326,7 @@ private struct ClockedRow {
             result.waits.append(end - opened)
             result.censored.append(true)
         }
+        result.answerMilliseconds += unanswered.map { max(0, end - $0.at) }
         result.elapsed = end
         while await runUnit() != nil {}
         return result
