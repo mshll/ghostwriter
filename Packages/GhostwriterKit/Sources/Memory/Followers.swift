@@ -81,7 +81,6 @@ extension MemoryStore {
 enum Bigrams {
     static let breaks: Set<Character> = [".", "!", "?", "…", "؟", "。", "！", "？", ";", ":"]
 
-    /// The words of `text` as spelled, with nil wherever a phrase cannot continue.
     static func words(in text: String) -> [String?] {
         var words: [String?] = []
         var lastEnd = text.startIndex

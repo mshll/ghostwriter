@@ -14,7 +14,6 @@ import Testing
     ]
     static let separators = [" ", " ", " ", " ", ", ", ". ", "\n", "? ", "\u{2026} ", "; "]
 
-    /// Counts every pair again from the stored text.
     static func recounted(_ store: MemoryStore, _ key: FollowersKey) throws -> [String: [String: Double]] {
         let texts = try store.writer.read { db in
             try String.fetchAll(

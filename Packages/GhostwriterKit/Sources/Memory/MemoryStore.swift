@@ -16,7 +16,6 @@ public final class MemoryStore: Sendable {
         var lastPurge = Date.distantPast
         var followersGeneration = 0
         var followers: [FollowersKey: [String: [String: Double]]] = [:]
-        /// The words of each session text the tables were counted from.
         var sessionWords: [String: [String?]] = [:]
         /// The app of each erase, nil for all apps.
         var erasures: [String?] = []
