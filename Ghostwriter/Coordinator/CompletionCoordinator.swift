@@ -928,6 +928,7 @@ final class CompletionCoordinator {
             }
             await self.swapInOCRText(from: request, session: task)
         }
+        Task { _ = await bias(for: LanguageDetector.language(ofTextBefore: snapshot.textBefore)) }
     }
 
     private func swapInOCRText(from request: ContextRequest, session: Task<SessionContext, Never>) async {
