@@ -382,6 +382,20 @@ import Testing
         #expect(toy.engine.inPlaceStagingCount == 1)
     }
 
+    @Test func aPromptStagedOnlyBesideLeavesTheCachedOneWithoutRoom() async throws {
+        let toy = await ToyEngine.make()
+        let cached = String(repeating: "i saw the cat ", count: 500)
+        _ = await toy.settle(.toy(cached))
+        let tokens = toy.context.decodedTokens
+        let staged = Task { await toy.engine.stage(prompt: String(repeating: "a red car and then ", count: 400), besideOnly: true) }
+        while await toy.engine.runUnit() == nil { await Task.yield() }
+        #expect(await staged.value == false)
+        #expect(toy.context.decodedTokens == tokens)
+        #expect(toy.engine.inPlaceStagingCount == 0)
+        #expect(try final(await toy.settle(.toy(cached))).reused)
+        #expect(toy.context.decodedTokens == tokens)
+    }
+
     @Test func requestsOnTheOldPromptGoFirstWhileAPromptIsStaged() async throws {
         let toy = await ToyEngine.make()
         _ = await toy.settle(.toy("i saw the "))
