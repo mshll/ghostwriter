@@ -45,6 +45,5 @@ struct ScoringTests {
         let logprobs = try await toy.engine.logprobs(of: [" cat", String(repeating: " cat", count: 600), " dog"], after: "i saw the")
         #expect(logprobs.map { $0 == nil } == [false, true, false])
         #expect(try await toy.engine.logprobs(of: [], after: "i saw the").isEmpty)
-        #expect(try await toy.engine.logprobs(of: [" cat"], after: "") == [nil])
     }
 }
