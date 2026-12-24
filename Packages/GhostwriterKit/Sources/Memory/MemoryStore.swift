@@ -14,14 +14,17 @@ public final class MemoryStore: Sendable {
 
     struct State {
         var lastPurge = Date.distantPast
-        var writingGeneration = 0
+        var followersGeneration = 0
         var followers: [FollowersKey: [String: [String: Double]]] = [:]
+        /// The words of each session text the tables were counted from.
+        var sessionWords: [String: [String?]] = [:]
         /// The app of each erase, nil for all apps.
         var erasures: [String?] = []
 
-        mutating func writingChanged() {
-            writingGeneration += 1
+        mutating func forgetFollowers() {
+            followersGeneration += 1
             followers = [:]
+            sessionWords = [:]
         }
 
         func wasErased(_ bundleID: String, since count: Int) -> Bool {
@@ -35,6 +38,8 @@ public final class MemoryStore: Sendable {
     let retention: Retention
     let calendar: Calendar
     let state = Mutex(State())
+    /// Held while tables are built, so each is built once. Taken before `state` and the database.
+    let followersBuilding = Mutex(())
 
     /// Opens the database at `url`, encrypted with a key from `keys`.
     public convenience init(url: URL, keys: any DatabaseKeyStore) throws {
@@ -103,11 +108,9 @@ public final class MemoryStore: Sendable {
             Self.log.info("Skipped saving writing that was erased")
             return
         }
+        defer { refreshFollowers() }
         let now = Date.now
-        let purgeDue = state.withLock { state in
-            state.writingChanged()
-            return now.timeIntervalSince(state.lastPurge) >= retention.interval
-        }
+        let purgeDue = state.withLock { now.timeIntervalSince($0.lastPurge) >= retention.interval }
         if purgeDue { try purge(now: now) }
     }
 
@@ -141,7 +144,7 @@ public final class MemoryStore: Sendable {
             return added
         }
         guard !added.isEmpty else { return 0 }
-        state.withLock { $0.writingChanged() }
+        defer { refreshFollowers() }
         try purge(now: now)
         return try writer.read { db in
             try stride(from: 0, to: added.count, by: 500).reduce(0) { total, start in
@@ -170,7 +173,7 @@ public final class MemoryStore: Sendable {
             state.withLock { $0.erasures.append(bundleID) }
             return removed
         }
-        state.withLock { $0.writingChanged() }
+        state.withLock { $0.forgetFollowers() }
         try writer.vacuum()
         try writer.barrierWriteWithoutTransaction { db in
             _ = try db.checkpoint(.truncate)
@@ -220,10 +223,7 @@ public final class MemoryStore: Sendable {
             removed += db.changesCount
             return removed
         }
-        state.withLock { state in
-            state.lastPurge = now
-            if removed > 0 { state.writingChanged() }
-        }
+        state.withLock { $0.lastPurge = now }
         if removed > 0 { Self.log.info("Purged \(removed) writing sessions") }
     }
 
