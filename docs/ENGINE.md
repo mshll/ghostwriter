@@ -62,6 +62,8 @@ Each section has a token budget (`PromptBudgets`). The text before and after the
 
 When the text before the caret is longer than its budget (350 tokens), its start is cut at a paragraph, sentence or word. While you type, the prompt keeps that start until the text has grown 96 tokens past the budget, and only then cuts again. So the start of your text in the prompt changes about once per 96 tokens typed, not once per sentence, and each change decodes the whole section again.
 
+A new cut, a new date line or another detected language does not make a key press wait. The prompt keeps the old start and the old lines (`PromptPins`) and is marked as outdated. `CompletionCoordinator` then builds a renewed prompt, with a new cut and the latest lines, and stages it (see New context). Your key presses use the old prompt until that is done. The text you typed meanwhile only adds to the end of the renewed prompt. If staging does not finish, for example when there is no room for both prompts, the old start stays for at most 64 more tokens and the old lines for at most 10 s; then the next key press decodes the change. When nothing may be staged, as with on-demand suggestions on battery, the change is made at once. A paste longer than what is left also cuts at once.
+
 ### 4. Engine
 
 `CompletionEngine` runs llama.cpp on the GPU. One context of 4,096 tokens holds the prompt and every candidate.
@@ -92,7 +94,7 @@ A suggestion shows as soon as its first word is known. A shown suggestion grows 
 
 **Drafts.** A long draft streams the text that all live beams have in common, cut to whole words. Streamed words never change.
 
-**New context.** When window text or new examples arrive, the engine decodes the new prompt in a separate cache sequence while it continues to answer key presses with the old one. It switches to the new prompt when it is ready. While you type it decodes 32 tokens per unit, so a key press waits at most for one small unit. When the old and the new prompt do not fit in the context together, the new prompt replaces the old one, and key presses wait for its decode. The log notes each time, and the diagnostics in Settings > About count them.
+**New context.** When window text or new examples arrive, the engine decodes the new prompt in a separate cache sequence while it continues to answer key presses with the old one. It switches to the new prompt when it is ready. While you type it decodes 32 tokens per unit, so a key press waits at most for one small unit. When the old and the new prompt do not fit in the context together, the new prompt replaces the old one, and key presses wait for its decode. The log notes each time, and the diagnostics in Settings > About count them. A renewed prompt never replaces the old one this way: without room it is not staged.
 
 **Warm-up.** After each load the engine runs a one-word search on a fixed prompt and discards it. The first decode after a load sets up the GPU's work: without the warm-up, the first suggestion took 9 to 76 ms longer than the same request later, and with it at most 7 ms (`gw-eval --first-request`). The warm-up takes 120 to 200 ms; a request that arrives meanwhile waits for it. After it, the focused field's context is staged again, since a load starts with an empty cache: the first request's prompt decode then took 0 to 34 ms instead of 160 to 202 ms on prompts of 72 to 101 tokens (`gw-eval --first-request --warm-up --staged`).
 

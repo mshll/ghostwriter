@@ -19,8 +19,7 @@ struct SessionContext: Sendable {
     /// The field's transcript when the context was read, to tell when a terminal agent has answered since.
     var transcript: String?
     var loadedAt = ContinuousClock.now
-    var keepsDate = false
-    var beforeAnchor: String?
+    var pins: PromptPins?
 }
 
 struct ContextRequest {

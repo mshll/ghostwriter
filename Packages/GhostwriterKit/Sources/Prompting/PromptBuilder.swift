@@ -52,7 +52,9 @@ public struct PromptBuilder: Sendable {
 
         let instructions = sections.instructions.fit(budget: budgets.instructions, keep: .start, fitter)
         let environment = EnvironmentLines.make(for: context)
-        let volatile = EnvironmentLines.volatile(for: context, language: language, timeZone: timeZone)
+        let latestLines = EnvironmentLines.volatile(for: context, language: language, timeZone: timeZone)
+        let linesOutdatedSince = Self.outdatedSince(context, latest: latestLines, grace: budgets.linesGrace)
+        let volatile = linesOutdatedSince == nil ? latestLines : context.pins?.lines ?? latestLines
         let pickedExamples = sections.examples.pack(budget: allocation[2], limit: budgets.examples, fitter)
         let screenSection = sections.screen.fit(budget: allocation[3], keep: .end, fitter)
         let clipboardSection = sections.clipboard.fit(budget: allocation[4], keep: .start, fitter)
@@ -60,11 +62,12 @@ public struct PromptBuilder: Sendable {
             ? sections.recentWindow.text : sections.recentWindow.fit(budget: allocation[5], keep: .start, fitter)
         let after = sections.after.fit(budget: allocation[1], keep: .start, fitter)
         let typedText = Self.plainTrailingSpaces(typed.head).drop(while: \.isWhitespace)
-        let (before, beforeAnchor) = context.mode == .inline
+        let cut = context.mode == .inline
             ? sections.before.fit(
-                typedText, budget: allocation[0], slack: budgets.beforeSlack, anchor: context.beforeAnchor, fitter
+                typedText, budget: allocation[0], slack: budgets.beforeSlack, grace: budgets.beforeGrace,
+                held: context.renewsPins ? nil : context.pins?.start, fitter
             )
-            : (fitter.fit(typedText, budget: allocation[0], keep: .end), nil)
+            : EndCut(text: fitter.fit(typedText, budget: allocation[0], keep: .end))
         memory.remember(sections)
 
         var text = PromptText.preamble
@@ -81,17 +84,27 @@ public struct PromptBuilder: Sendable {
         if !after.isEmpty { text += PromptText.afterLabel + after + "\n\n" }
         if !volatile.isEmpty { text += volatile.joined(separator: "\n") + "\n\n" }
         text += after.isEmpty ? PromptText.typingLabel : PromptText.typingMidLineLabel
-        text += before
+        text += cut.text
 
         return BuiltPrompt(
             text: text,
             partialWord: String(typed.partial),
             localSuffix: context.mode == .inline && context.textAfter.isEmpty
-                ? Self.localSuffix(for: typed.partial, in: [before, screenSection]) : nil,
+                ? Self.localSuffix(for: typed.partial, in: [cut.text, screenSection]) : nil,
             language: language,
-            includesDate: EnvironmentLines.includesDate(context, language: language),
-            beforeAnchor: beforeAnchor
+            pins: context.mode == .inline ? PromptPins(
+                start: cut.start, lines: volatile, hasDate: EnvironmentLines.includesDate(context, language: language),
+                linesOutdatedSince: linesOutdatedSince
+            ) : nil,
+            isOutdated: cut.isOutdated || linesOutdatedSince != nil
         )
+    }
+
+    /// Since when the pinned lines are outdated, or nil when the prompt takes the latest ones.
+    private static func outdatedSince(_ context: PromptContext, latest: [String], grace: TimeInterval) -> Date? {
+        guard context.mode == .inline, !context.renewsPins, let pins = context.pins, pins.lines != latest else { return nil }
+        let since = pins.linesOutdatedSince ?? context.now
+        return context.now.timeIntervalSince(since) < grace ? since : nil
     }
 
     /// A single spelling in the current draft and visible conversation can confirm a word boundary.

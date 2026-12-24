@@ -87,6 +87,8 @@ final class CompletionCoordinator {
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
     private var notice: Task<Void, Never>?
+    private var contextStagings = 0
+    private var isRenewingPins = false
     private let typoJudge = TypoJudge()
     private var typoCheck: Task<Void, Never>?
     private var pendingUndo: PendingUndo?
@@ -128,7 +130,7 @@ final class CompletionCoordinator {
         keys.onPointer = { [weak self] isClick in self?.pointerMoved(isClick: isClick) }
         keys.onModifiers = { [weak self] change in self?.modifiersChanged(change) }
         power.onChange = { [weak self] in self?.models.reconcile() }
-        models.onReady = { [weak self] in self?.restageAfterLoad() }
+        models.onReady = { [weak self] in self?.prewarm() }
         services.onWritingErased = { [weak self] in self?.models.forgetSections() }
         BackgroundSampling.isAllowed = { [weak self] in self?.preferences.ocrEnabled ?? false }
         power.start()
@@ -753,7 +755,12 @@ final class CompletionCoordinator {
         let contextReady = ContinuousClock.now
         guard !Task.isCancelled else { return }
         let midLine = snapshot.isMidLine
-        let prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, builder: builder)
+        var prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, builder: builder)
+        let renewsLater = prompt.isOutdated && mayStage(snapshot)
+        if prompt.isOutdated, !renewsLater {
+            prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, renewsPins: true, builder: builder)
+        }
+        if mode == .inline { keepPins(prompt.pins, from: sessionContext.pins, for: snapshot) }
         let length = completionLength
         var tuning = SearchTuning()
         tuning.unsureChance = length.unsureChance
@@ -770,6 +777,7 @@ final class CompletionCoordinator {
         )
         guard !Task.isCancelled, services.memory?.erasureCount == erasures else { return }
         let promptReady = ContinuousClock.now
+        if renewsLater { renewPins() }
         if mode == .inline {
             await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, trigger: trigger)
             return
@@ -816,10 +824,11 @@ final class CompletionCoordinator {
     }
 
     private func buildPrompt(
-        for snapshot: FieldSnapshot, context: SessionContext, mode: CompletionRequest.Mode, builder: PromptBuilder
+        for snapshot: FieldSnapshot, context: SessionContext, mode: CompletionRequest.Mode, renewsPins: Bool = false,
+        builder: PromptBuilder
     ) async -> BuiltPrompt {
         let rule = rule(for: snapshot)
-        let prompt = await Self.build(PromptContext(
+        return await Self.build(PromptContext(
             instructions: instructions(for: rule),
             userName: preferences.userName.isEmpty ? nil : preferences.userName,
             appName: snapshot.app.name,
@@ -835,14 +844,15 @@ final class CompletionCoordinator {
             textBefore: snapshot.textBefore,
             textAfter: snapshot.isMidLine ? snapshot.textAfter : "",
             mode: mode == .draft ? .draft : .inline,
-            keepsDate: context.keepsDate,
-            beforeAnchor: context.beforeAnchor
+            pins: context.pins,
+            renewsPins: renewsPins
         ), with: builder)
-        if prompt.includesDate, !context.keepsDate, field?.id == snapshot.id {
-            self.context?.keepsDate = true
-        }
-        if mode != .draft, field?.id == snapshot.id { self.context?.beforeAnchor = prompt.beforeAnchor }
-        return prompt
+    }
+
+    /// Keeps the pins of a prompt built from `used`, unless other pins took their place while it was built.
+    private func keepPins(_ pins: PromptPins?, from used: PromptPins?, for snapshot: FieldSnapshot) {
+        guard field?.id == snapshot.id, context?.pins == used else { return }
+        context?.pins = pins
     }
 
     @concurrent
@@ -850,9 +860,29 @@ final class CompletionCoordinator {
         builder.build(context)
     }
 
-    private func prewarm(_ snapshot: FieldSnapshot, context: SessionContext) {
-        guard field?.id == snapshot.id else { return }
-        Task { await stage(context) }
+    /// Decodes the focused field's prompt before the first request, which then starts from the same pins.
+    private func prewarm() {
+        guard let context else { return }
+        Task {
+            guard let current = field, let prompt = await renewedPrompt(for: current, context: context) else { return }
+            keepPins(prompt.pins, from: context.pins, for: current)
+            _ = await stage(prompt)
+        }
+    }
+
+    /// Stages the prompt with a new cut and new lines while key presses keep the old one, then switches to it.
+    /// When it cannot be staged the old pins stay, and the next request tries again until their grace ends.
+    private func renewPins() {
+        guard !isRenewingPins, contextStagings == 0, let session = contextTask, let context, let outdated = context.pins
+        else { return }
+        isRenewingPins = true
+        Task {
+            defer { isRenewingPins = false }
+            guard let current = field, let prompt = await renewedPrompt(for: current, context: context),
+                  contextStagings == 0, contextTask == session, await stage(prompt, besideOnly: true),
+                  contextTask == session, self.context?.pins?.pinsSamePrompt(as: outdated) == true else { return }
+            self.context?.pins = prompt.pins
+        }
     }
 
     private func mayComplete(_ snapshot: FieldSnapshot, forced: Bool) -> Bool {
@@ -917,18 +947,16 @@ final class CompletionCoordinator {
         }
         contextTask = task
         Task { [weak self] in
-            let loaded = await task.value
+            var loaded = await task.value
             guard let self, self.contextTask == task else { return }
             if refreshScreen {
-                await self.stage(loaded)
+                loaded.pins = await self.stage(loaded)
                 guard self.contextTask == task else { return }
             }
             self.context = loaded
             self.models.forgetSections()
             Self.log.info("Context loaded: screen \(loaded.screenText?.count ?? 0, privacy: .public) chars, left window \(loaded.recentWindow?.text.count ?? 0, privacy: .public) chars, \(loaded.examples.count, privacy: .public) examples")
-            if !refreshScreen, let current = self.field {
-                self.prewarm(current, context: loaded)
-            }
+            if !refreshScreen { self.prewarm() }
             await self.swapInOCRText(from: request, session: task)
         }
     }
@@ -938,9 +966,10 @@ final class CompletionCoordinator {
         let previous = context?.screenText?.count ?? 0
         guard contextTask == session, var next = context, text.count > previous else { return }
         next.screenText = text
-        await stage(next)
+        let pins = await stage(next)
         guard contextTask == session, context != nil else { return }
         context?.screenText = text
+        if let pins { context?.pins = pins }
         models.forgetSections()
         Self.log.info("Swapped in screen text from OCR: \(previous, privacy: .public) -> \(text.count, privacy: .public) chars")
     }
@@ -948,20 +977,33 @@ final class CompletionCoordinator {
     /// Decodes the prompt `next` gives the focused field beside the one in use, a few dozen tokens at a time
     /// while no suggestion request needs the engine; returns once that is done, replaced by a newer one, or
     /// skipped. Callers keep the current context, whose prompt the engine serves meanwhile, until this returns,
-    /// so no keystroke waits for the new context's decode (about a second for a screenful of text).
-    private func stage(_ next: SessionContext) async {
-        guard let current = field, let builder = models.builder, mayComplete(current, forced: true),
-              preferences.completionsEnabled, !isBrieflyPaused,
-              !(power.isOnBattery && preferences.batteryOnDemandOnly) else { return }
-        let prompt = await buildPrompt(for: current, context: next, mode: .inline, builder: builder)
-        let started = ContinuousClock.now
-        let staged = await services.engine.stage(prompt: prompt.text)
-        Self.log.info("Staged a new context in \(Self.ms(ContinuousClock.now - started), privacy: .public) ms\(staged ? "" : ", replaced", privacy: .public)")
+    /// so no keystroke waits for the new context's decode (about a second for a screenful of text). The staged
+    /// prompt has new pins, which the caller takes over with the context.
+    private func stage(_ next: SessionContext) async -> PromptPins? {
+        contextStagings += 1
+        defer { contextStagings -= 1 }
+        guard let current = field, let prompt = await renewedPrompt(for: current, context: next),
+              await stage(prompt) else { return nil }
+        return prompt.pins
     }
 
-    private func restageAfterLoad() {
-        guard let context else { return }
-        Task { await stage(context) }
+    private func renewedPrompt(for snapshot: FieldSnapshot, context: SessionContext) async -> BuiltPrompt? {
+        guard let builder = models.builder, mayStage(snapshot) else { return nil }
+        let erasures = services.memory?.erasureCount
+        let prompt = await buildPrompt(for: snapshot, context: context, mode: .inline, renewsPins: true, builder: builder)
+        return services.memory?.erasureCount == erasures ? prompt : nil
+    }
+
+    private func stage(_ prompt: BuiltPrompt, besideOnly: Bool = false) async -> Bool {
+        let started = ContinuousClock.now
+        let staged = await services.engine.stage(prompt: prompt.text, besideOnly: besideOnly)
+        Self.log.info("Staged a prompt in \(Self.ms(ContinuousClock.now - started), privacy: .public) ms\(staged ? "" : ", not taken", privacy: .public)")
+        return staged
+    }
+
+    private func mayStage(_ snapshot: FieldSnapshot) -> Bool {
+        mayComplete(snapshot, forced: true) && preferences.completionsEnabled && !isBrieflyPaused
+            && !(power.isOnBattery && preferences.batteryOnDemandOnly)
     }
 
     private func currentContext() async -> SessionContext {
@@ -981,8 +1023,9 @@ final class CompletionCoordinator {
                   next.examples != examples || next.erasureCount != erasures else { return }
             next.examples = examples
             next.erasureCount = erasures
-            await self.stage(next)
+            let pins = await self.stage(next)
             guard self.field?.id == snapshot.id, self.context != nil else { return }
+            if let pins { self.context?.pins = pins }
             self.context?.examples = examples
             self.context?.erasureCount = erasures
             self.models.forgetSections()

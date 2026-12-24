@@ -46,7 +46,7 @@ enum EnvironmentLines {
     }
 
     static func includesDate(_ context: PromptContext, language: String?) -> Bool {
-        context.keepsDate || TemporalCues.isRelevant(fieldKind: context.fieldKind, textBefore: context.textBefore, language: language)
+        context.pins?.hasDate == true || TemporalCues.isRelevant(fieldKind: context.fieldKind, textBefore: context.textBefore, language: language)
     }
 
     static func describe(_ kind: FieldKind) -> String? {

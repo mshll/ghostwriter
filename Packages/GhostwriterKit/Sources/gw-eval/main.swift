@@ -84,7 +84,7 @@ struct Harness {
     var builder: PromptBuilder
     var options: Options
     var personalization: Personalization?
-    let beforeAnchors = BeforeAnchors()
+    let rowPins = RowPins()
 
     static func load(_ options: Options, stepping: CompletionEngine.Stepping = .automatic) async throws -> Harness {
         let engine = CompletionEngine(stepping: stepping)
@@ -97,17 +97,35 @@ struct Harness {
         return Harness(engine: engine, builder: builder, options: options, personalization: try options.personalization())
     }
 
-    func request(for row: Row, before: String, screenText: String? = nil) throws -> CompletionRequest {
+    /// With `renewing`, the row keeps an outdated prompt while the engine decodes the renewed one beside it. Without,
+    /// the renewed prompt is used at once.
+    func request(
+        for row: Row, before: String, screenText: String? = nil, now: Date = fixedNow, renewing: Bool = false
+    ) throws -> CompletionRequest {
         let after = row.after ?? ""
         try personalization?.advance(to: row)
-        let built = builder.build(PromptContext(
+        var context = PromptContext(
             appName: row.app ?? "TextEdit", domain: row.domain, fieldKind: FieldKind(rawValue: row.kind ?? "") ?? .unknown,
-            fieldLabel: row.label, now: fixedNow, examples: try personalization?.examples(for: row) ?? [],
+            fieldLabel: row.label, now: now, examples: try personalization?.examples(for: row) ?? [],
             screenText: screenText ?? (options.screen ? rowScreen(row) : nil), textBefore: before, textAfter: after, mode: options.draft ? .draft : .inline,
-            beforeAnchor: beforeAnchors.anchor(for: row.id)
-        ))
-        beforeAnchors.set(built.beforeAnchor, for: row.id)
-        let prompt = options.promptVariant.apply(to: built.text, before: String(before.dropLast(built.partialWord.count)))
+            pins: rowPins.pins(for: row.id)
+        )
+        var built = builder.build(context)
+        if built.isOutdated, !renewing {
+            context.renewsPins = true
+            built = builder.build(context)
+        }
+        rowPins.set(built.pins, for: row.id)
+        func text(of built: BuiltPrompt) -> String {
+            options.promptVariant.apply(to: built.text, before: String(before.dropLast(built.partialWord.count)))
+        }
+        if built.isOutdated, !rowPins.isRenewing(row.id) {
+            context.renewsPins = true
+            let renewed = builder.build(context)
+            rowPins.beginRenewal(to: renewed.pins)
+            engine.queueStaging(prompt: text(of: renewed))
+        }
+        let prompt = text(of: built)
         return CompletionRequest(
             prompt: prompt, partialWord: built.partialWord, localSuffix: built.localSuffix, textAfter: String(after.prefix { !$0.isNewline }),
             maxWords: options.maxWords, mode: options.draft ? .draft : .inline, beams: options.beams, topK: options.topK,
@@ -138,16 +156,44 @@ struct Harness {
     }
 }
 
-/// The anchor of a row's previous prompt, so the requests of one typed row keep the same cut, as in the app.
-final class BeforeAnchors: Sendable {
-    private let last = Mutex<(row: String, anchor: String?)?>(nil)
-
-    func anchor(for row: String) -> String? {
-        last.withLock { $0?.row == row ? $0?.anchor : nil }
+/// The pins of a row's previous prompt, so the requests of one typed row keep the same start, as in the app.
+final class RowPins: Sendable {
+    private struct Kept {
+        var row: String
+        var pins: PromptPins?
+        var renewal: (from: PromptPins?, to: PromptPins?)?
     }
 
-    func set(_ anchor: String?, for row: String) {
-        last.withLock { $0 = (row, anchor) }
+    private let kept = Mutex<Kept?>(nil)
+
+    func pins(for row: String) -> PromptPins? {
+        kept.withLock { $0?.row == row ? $0?.pins : nil }
+    }
+
+    func isRenewing(_ row: String) -> Bool {
+        kept.withLock { $0?.row == row && $0?.renewal != nil }
+    }
+
+    func set(_ pins: PromptPins?, for row: String) {
+        kept.withLock { slot in
+            if slot?.row == row { slot?.pins = pins } else { slot = Kept(row: row, pins: pins) }
+        }
+    }
+
+    func beginRenewal(to pins: PromptPins?) {
+        kept.withLock { slot in
+            let from = slot?.pins
+            slot?.renewal = (from, pins)
+        }
+    }
+
+    func finishRenewal() {
+        kept.withLock { slot in
+            guard let renewal = slot?.renewal else { return }
+            slot?.renewal = nil
+            guard let from = renewal.from, slot?.pins?.pinsSamePrompt(as: from) == true else { return }
+            slot?.pins = renewal.to
+        }
     }
 }
 

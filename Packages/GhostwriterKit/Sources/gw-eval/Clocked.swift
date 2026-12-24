@@ -166,7 +166,7 @@ private struct ClockedRow {
 
         func submit(at time: Double, accepted: Bool = false) throws {
             let subscription = engine.suggestions(
-                for: try harness.request(for: row, before: row.before + String(target[..<typed])),
+                for: try harness.request(for: row, before: row.before + String(target[..<typed]), now: fixedNow + time / 1000, renewing: true),
                 automaticStart: mode != .oneshot && visible.isEmpty && !accepted
             )
             requests[subscription.id] = (typed, time)
@@ -180,6 +180,7 @@ private struct ClockedRow {
             result.busy += unit.milliseconds
             result.units += 1
             result.unitMilliseconds.append(unit.milliseconds)
+            if unit.staged { harness.rowPins.finishRenewal() }
             guard let latest = unit.publications.map(\.request).max() else { return }
             result.answerMilliseconds += unanswered.filter { $0.id <= latest }.map { clock - $0.at }
             unanswered.removeAll { $0.id <= latest }
