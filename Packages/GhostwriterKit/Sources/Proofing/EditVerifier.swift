@@ -4,8 +4,8 @@ import Foundation
 /// fixes; the model reads each edit in place and keeps it only when the edited text is clearly more likely than
 /// the text as written.
 public struct EditVerifier: Sendable {
-    /// The log probability of `continuation` after `before`.
-    public typealias Score = @Sendable (_ before: String, _ continuation: String) async throws -> Double
+    /// The log probability of each of `continuations` after `before`; nil for one that could not be scored.
+    public typealias Score = @Sendable (_ before: String, _ continuations: [String]) async throws -> [Double?]
 
     public struct Result: Sendable, Hashable {
         public var accepted: [TextEdit]
@@ -40,22 +40,26 @@ public struct EditVerifier: Sendable {
             let before = TextEdit.apply(context, to: String(characters[..<edit.range.lowerBound]))
             let next = edits.indices.contains(index + 1) ? edits[index + 1].range.lowerBound : characters.count
             let after = Self.textAfter(characters, from: edit.range.upperBound, upTo: next, limit: textAfterLimit)
-            let gain: Double?
-            do {
-                let written = try await score(before, edit.original + after)
-                let edited = try await score(before, edit.replacement + after)
-                gain = edited - written
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                gain = nil
-            }
+            let logprobs = try await Self.logprobs(of: [edit.original + after, edit.replacement + after], after: before, score: score)
+                .compactMap { $0 }
+            let gain = logprobs.count == 2 ? logprobs[1] - logprobs[0] : nil
             margins.append(gain)
             guard let gain else { continue }
             if let contextMargin, gain > contextMargin { context.append(edit) }
             if gain >= margin { accepted.append(edit) }
         }
         return Result(accepted: accepted, margins: margins)
+    }
+
+    /// What `score` gives, or nil for every text when it fails.
+    private static func logprobs(of continuations: [String], after before: String, score: Score) async throws -> [Double?] {
+        do {
+            return try await score(before, continuations)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return continuations.map { _ in nil }
+        }
     }
 
     /// To the end of the sentence or the next edit, so both versions are read with the words that follow them
@@ -94,15 +98,6 @@ extension EditVerifier {
     ) async throws -> [ScoredEdit] {
         var result: [ScoredEdit] = []
         var context: [TextEdit] = []
-        func logprob(_ before: String, _ continuation: String) async throws -> Double? {
-            do {
-                return try await score(before, continuation)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                return nil
-            }
-        }
         for (index, word) in words.enumerated() {
             try Task.checkCancellation()
             let range = word.range
@@ -110,10 +105,11 @@ extension EditVerifier {
             let before = TextEdit.apply(context, to: String(characters[..<range.lowerBound]))
             let next = words.indices.contains(index + 1) ? words[index + 1].range.lowerBound : characters.count
             let after = textAfter(characters, from: range.upperBound, upTo: max(next, range.upperBound), limit: textAfterLimit)
-            guard let written = try await logprob(before, original + after) else { continue }
+            let scored = try await logprobs(of: ([original] + word.replacements).map { $0 + after }, after: before, score: score)
+            guard let written = scored.first.flatMap({ $0 }) else { continue }
             var best: (word: String, logprob: Double)?
-            for candidate in word.replacements {
-                guard let value = try await logprob(before, candidate + after), value > best?.logprob ?? -.infinity else { continue }
+            for (candidate, value) in zip(word.replacements, scored.dropFirst()) {
+                guard let value, value > best?.logprob ?? -.infinity else { continue }
                 best = (candidate, value)
             }
             guard let best else { continue }

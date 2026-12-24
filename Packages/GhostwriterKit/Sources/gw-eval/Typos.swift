@@ -48,9 +48,6 @@ struct TypoResult: Encodable {
     var warmMilliseconds: Double?
 }
 
-struct UnscoredContinuation: Error {}
-struct MissingScore: Error {}
-
 struct TypoTally: Encodable {
     var typoRows = 0
     var cleanRows = 0
@@ -141,11 +138,10 @@ func evaluateTypos(_ options: Options, set: URL) async throws {
             let prompt = request.prompt
             let partial = request.partialWord
             let scores = Mutex<[String: Double]>([:])
-            let live: @Sendable (String) async throws -> Double = { candidate in
-                let scored = try await engine.score(prompt: prompt, continuation: partial + candidate + suffix)
-                guard scored.characters > 0 else { throw UnscoredContinuation() }
-                scores.withLock { $0[candidate] = scored.logprob }
-                return scored.logprob
+            let live: TypoJudge.Score = { candidates in
+                let logprobs = try await engine.logprobs(of: candidates.map { partial + $0 + suffix }, after: prompt)
+                scores.withLock { for (candidate, logprob) in zip(candidates, logprobs) { $0[candidate] = logprob } }
+                return logprobs
             }
             await engine.clearCache()
             let cold = ContinuousClock.now
@@ -179,10 +175,7 @@ func evaluateTypos(_ options: Options, set: URL) async throws {
                 continue
             }
             let scores = result.scores
-            let replay: (@Sendable (String) async throws -> Double)? = result.margin == nil ? nil : { @Sendable candidate in
-                guard let value = scores[candidate] else { throw MissingScore() }
-                return value
-            }
+            let replay: TypoJudge.Score? = result.margin == nil ? nil : { @Sendable candidates in candidates.map { scores[$0] } }
             verdicts.append(await judge.judge(misspelling, score: replay).verdict)
         }
         return verdicts

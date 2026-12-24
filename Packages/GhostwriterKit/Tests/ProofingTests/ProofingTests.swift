@@ -103,29 +103,36 @@ import Testing
     private let typo = Misspelling(word: "tomorow", distanceFromEnd: 1, guesses: ["tomorrow", "tomorrows"])
 
     @Test func offersTheGuessTheModelPrefers() async {
-        let judgment = await TypoJudge().judge(typo) { ["tomorow": -14, "tomorrow": -9, "tomorrows": -12][$0] ?? -99 }
+        let judgment = await TypoJudge().judge(typo) { $0.map { ["tomorow": -14, "tomorrow": -9, "tomorrows": -12][$0] ?? -99 } }
         #expect(judgment.verdict == .offer("tomorrow"))
         #expect(judgment.margin == 5)
     }
 
     @Test func autoFixesOnlyWithALargeMarginAndAClearWinner() async {
-        let clear = await TypoJudge().judge(typo) { ["tomorow": -20, "tomorrow": -5, "tomorrows": -15][$0] ?? -99 }
+        let clear = await TypoJudge().judge(typo) { $0.map { ["tomorow": -20, "tomorrow": -5, "tomorrows": -15][$0] ?? -99 } }
         #expect(clear.verdict == .autoFix("tomorrow"))
-        let close = await TypoJudge().judge(typo) { ["tomorow": -20, "tomorrow": -5, "tomorrows": -7][$0] ?? -99 }
+        let close = await TypoJudge().judge(typo) { $0.map { ["tomorow": -20, "tomorrow": -5, "tomorrows": -7][$0] ?? -99 } }
         #expect(close.verdict == .offer("tomorrow"))
     }
 
     @Test func keepsAWordTheModelFindsAsLikely() async {
-        let judgment = await TypoJudge().judge(typo) { ["tomorow": -6, "tomorrow": -8][$0] ?? -99 }
+        let judgment = await TypoJudge().judge(typo) { $0.map { ["tomorow": -6, "tomorrow": -8][$0] ?? -99 } }
         #expect(judgment.verdict == .keep)
     }
 
     @Test func offersTheAutocorrectionTheModelRanksFirstByAnyLead() async {
         let common = Misspelling(word: "recieve", distanceFromEnd: 1, guesses: ["receive", "relieve"], correction: "receive")
-        let judgment = await TypoJudge().judge(common) { ["recieve": -8, "receive": -6.5, "relieve": -11][$0] ?? -99 }
+        let judgment = await TypoJudge().judge(common) { $0.map { ["recieve": -8, "receive": -6.5, "relieve": -11][$0] ?? -99 } }
         #expect(judgment.verdict == .offer("receive"))
-        let other = await TypoJudge().judge(typo) { ["tomorow": -8, "tomorrow": -6.5][$0] ?? -99 }
+        let other = await TypoJudge().judge(typo) { $0.map { ["tomorow": -8, "tomorrow": -6.5][$0] ?? -99 } }
         #expect(other.verdict == .keep)
+    }
+
+    @Test func offersTheFirstGuessWhenAWordCannotBeScored() async {
+        for missing in ["tomorow", "tomorrow"] {
+            let judgment = await TypoJudge().judge(typo) { $0.map { $0 == missing ? nil : -5 } }
+            #expect(judgment == TypoJudge.Judgment(verdict: .offer("tomorrow"), margin: nil))
+        }
     }
 
     @Test func offersTheFirstGuessWithoutAModel() async {
