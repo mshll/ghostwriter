@@ -53,9 +53,9 @@ private func withFile(_ body: (URL) throws -> Void) throws {
     try body(folder.appending(path: "store.sqlite"))
 }
 
-private func open(_ url: URL, retention: MemoryStore.Retention = MemoryStore.Retention(), now: Date = .now) throws -> MemoryStore {
+private func open(_ url: URL, retention: MemoryStore.Retention = MemoryStore.Retention()) throws -> MemoryStore {
     let pool = try DatabasePool(path: url.path(percentEncoded: false), configuration: MemoryStore.configuration(key: nil))
-    return try MemoryStore(writer: pool, retention: retention, now: now)
+    return try MemoryStore(writer: pool, retention: retention)
 }
 
 private func occurrences(of word: String, in url: URL) throws -> Int {
@@ -213,10 +213,9 @@ private func checkpoint(_ store: MemoryStore) throws {
             if reopens {
                 try checkpoint(store)
                 try store.writer.close()
-                store = try open(url, retention: retention, now: later)
-            } else {
-                try store.purge(now: later)
+                store = try open(url, retention: retention)
             }
+            try store.purge(now: later)
             #expect(try keys(store).count == 30)
             #expect(try occurrences(of: marker, in: url) == 0)
             #expect(try occurrences(of: "keptmarmalade", in: url) > 0)
