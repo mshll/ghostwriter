@@ -555,18 +555,19 @@ final class CompletionCoordinator {
         switch event.kind {
         case .character:
             lastTyping = .now
-            typedTail = String((typedTail + event.characters).suffix(64))
+            let isTracked = field != nil && isOnEverywhere
+            if isTracked { typedTail = String((typedTail + event.characters).suffix(64)) }
             recorder.typed(event.characters.count)
             charactersSinceExamples += event.characters.count
             // An input method turns keys into other text, so only the field read shows what was typed.
             switch InputSource.current {
-            case .keyboardLayout:
+            case .keyboardLayout where isTracked:
                 typedSinceRead += event.characters
                 followTypedCharacters(event.characters)
             case .inputMethod:
                 keyComposition.typed(event.characters, textBefore: field?.textBefore, commitsOnSpace: InputSource.commitsOnSpace)
                 if keyComposition.isActive { hideSuggestion() }
-            case .inlineInputMethod:
+            case .keyboardLayout, .inlineInputMethod:
                 break
             }
             expandSnippetIfNeeded()
