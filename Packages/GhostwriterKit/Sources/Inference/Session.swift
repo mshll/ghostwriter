@@ -159,7 +159,9 @@ final class Session {
         var reuse = min(commonPrefixLength(cachedTokens, tokens), tokens.count - 1)
         if !stagedTokens.isEmpty,
            tokens.count + stagedTokens.count - min(commonPrefixLength(stagedTokens, cachedTokens), reuse) + Self.generationReserve > context.contextSize {
-            dropStaged()
+            context.clearSequence(stagingSequence)
+            stagedTokens = []
+            hasStagedLogits = false
         }
         if abort.isCancelled || Task.isCancelled { throw CancellationError() }
         if reuse < cachedTokens.count {
@@ -233,12 +235,6 @@ final class Session {
         return .done
     }
 
-    private func dropStaged() {
-        context.clearSequence(stagingSequence)
-        stagedTokens = []
-        hasStagedLogits = false
-    }
-
     private func parkPrompt(besides tokens: [Int32], reserve: Int) {
         if parkedPrompt == nil, !cachedIsOneShot, !cachedTokens.isEmpty {
             // WARNING: llama overwrites cells past the attention window that only one sequence holds, so two hold these.
@@ -250,10 +246,7 @@ final class Session {
         guard let parkedPrompt else { return }
         let used = parkedPrompt.tokens.count + stagedTokens.count - commonPrefixLength(stagedTokens, parkedPrompt.tokens)
             + tokens.count - commonPrefixLength(tokens, parkedPrompt.tokens)
-        if used + max(reserve, Self.generationReserve) > context.contextSize {
-            dropParkedPrompt()
-            if !hasStagedLogits { dropStaged() }
-        }
+        if used + max(reserve, Self.generationReserve) > context.contextSize { dropParkedPrompt() }
     }
 
     /// Puts a copy of the parked prompt back into sequence 0 when that holds no more of `tokens`.

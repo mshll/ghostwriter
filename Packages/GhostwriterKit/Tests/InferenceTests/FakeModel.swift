@@ -99,6 +99,7 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
     let batchCapacity = 512
     let contextSize: Int
     private var cells: FakeCells
+    private var slidingCells: FakeCells
     /// Tokens decoded while part of their attention window was gone, which gives wrong logits.
     private(set) var decodesWithGaps = 0
     private(set) var sequences: [Int32: [Int32]] = [:]
@@ -112,7 +113,8 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
     init(language: ToyLanguage, contextSize: Int = 4096) {
         self.language = language
         self.contextSize = contextSize
-        cells = FakeCells(count: contextSize)
+        cells = FakeCells(count: contextSize, window: .max)
+        slidingCells = FakeCells(count: contextSize)
         rows = .allocate(capacity: language.pieces.count * batchCapacity)
     }
 
@@ -123,8 +125,8 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
     var busySequences: Int { sequences.filter { $0.key != 0 && !$0.value.isEmpty }.count }
 
     func decode(_ entries: [DecodeEntry]) throws {
-        guard cells.place(entries) else { throw InferenceError.decodeFailed(1) }
-        decodesWithGaps += entries.count { !cells.holdsWindow(of: $0) }
+        guard cells.place(entries), slidingCells.place(entries) else { throw InferenceError.decodeFailed(1) }
+        decodesWithGaps += entries.count { !slidingCells.holdsWindow(of: $0) }
         decodeCalls += 1
         decodedTokens += entries.count
         decodeSizes.append(entries.count)
@@ -152,18 +154,21 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
     func removeTokens(sequence: Int32, from position: Int) -> Bool {
         sequences[sequence] = Array((sequences[sequence] ?? []).prefix(position))
         cells.remove(sequence, from: position)
+        slidingCells.remove(sequence, from: position)
         return true
     }
 
     func clearSequence(_ sequence: Int32) {
         sequences[sequence] = nil
         cells.remove(sequence, from: 0)
+        slidingCells.remove(sequence, from: 0)
     }
 
     func copySequence(_ source: Int32, to destination: Int32) {
         precondition((sequences[destination] ?? []).isEmpty, "copy into busy sequence \(destination)")
         sequences[destination] = sequences[source] ?? []
         cells.copy(source, to: destination)
+        slidingCells.copy(source, to: destination)
     }
 
     func maxPosition(sequence: Int32) -> Int {
@@ -172,14 +177,15 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
 
     func clearAll() {
         sequences = [:]
-        cells = FakeCells(count: contextSize)
+        cells = FakeCells(count: contextSize, window: .max)
+        slidingCells = FakeCells(count: contextSize)
     }
 }
 
-/// llama's unified cache for sliding-window layers: copies share cells, and a cell that one sequence holds and the
-/// window has passed is free to overwrite (find_slot and apply_ubatch in llama-kv-cache.cpp).
+/// llama's unified cache: copies share cells. In sliding-window layers, a cell that one sequence holds and the window
+/// has passed is free to overwrite (find_slot and apply_ubatch in llama-kv-cache.cpp).
 struct FakeCells {
-    static let window = 16
+    private let window: Int
     private var positions: [Int]
     /// One bit per sequence that holds the cell.
     private var owners: [UInt64]
@@ -187,7 +193,8 @@ struct FakeCells {
     /// The end of the cells ever used, so that the work does not grow with the context size.
     private var end = 0
 
-    init(count: Int) {
+    init(count: Int, window: Int = 16) {
+        self.window = window
         positions = Array(repeating: 0, count: count)
         owners = Array(repeating: 0, count: count)
     }
@@ -215,7 +222,7 @@ struct FakeCells {
                 continue
             }
             let owner = owners[index].trailingZeroBitCount
-            guard owners[index].nonzeroBitCount == 1, ends[owner] - positions[index] >= Self.window else { continue }
+            guard owners[index].nonzeroBitCount == 1, ends[owner] - positions[index] >= window else { continue }
             slots.append(index)
             purged[owner] = max(purged[owner] ?? 0, positions[index])
         }
@@ -233,9 +240,9 @@ struct FakeCells {
     }
 
     func holdsWindow(of entry: DecodeEntry) -> Bool {
-        let window = max(0, entry.position - Self.window + 1)...entry.position
+        let visible = max(0, entry.position - window + 1)...entry.position
         let owner: UInt64 = 1 << UInt64(entry.sequence)
-        return (0..<end).count { owners[$0] & owner != 0 && window.contains(positions[$0]) } == window.count
+        return (0..<end).count { owners[$0] & owner != 0 && visible.contains(positions[$0]) } == visible.count
     }
 
     mutating func remove(_ sequence: Int32, from position: Int) {

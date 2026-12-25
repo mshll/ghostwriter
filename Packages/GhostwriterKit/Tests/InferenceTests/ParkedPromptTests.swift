@@ -151,22 +151,23 @@ struct ParkedPromptTests {
         #expect(bench.context.decodesWithGaps == 0)
     }
 
-    @Test(arguments: [560, 600, 640, 690, 710, 730, 760, 1300]) func parkedAndStagedPromptsLeaveRoomToGenerate(size: Int) throws {
+    @Test(arguments: [560, 600, 640, 665, 689, 690, 700, 710, 730, 760, 1300], [0, 60, 80])
+    func parkedAndStagedPromptsLeaveRoomToGenerate(size: Int, words: Int) throws {
         for chunks in [1, 5, .max] {
             let bench = Bench(contextSize: size)
             let next = Self.context + String(repeating: "a cat sat on the lazy dog and then the fox ", count: 5)
             func hasRoom() -> Bool { bench.context.busySequences == 0 || bench.context.usedCells + 512 <= size }
             try bench.suggest(Self.typed)
             try bench.stage(next, chunks: chunks)
-            for prompt in ["she said", next + "she said", "she said"] {
+            for prompt in [String(repeating: "fox ", count: words) + "she said", next + "she said", "she said"] {
                 try bench.score(prompt)
                 #expect(hasRoom())
+                try bench.suggest(Self.typed)
+                #expect(bench.cached == bench.tokens(Self.typed))
+                #expect(hasRoom())
+                try bench.stage(next, chunks: chunks)
+                #expect(hasRoom())
             }
-            try bench.suggest(Self.typed)
-            #expect(bench.cached == bench.tokens(Self.typed))
-            #expect(hasRoom())
-            try bench.stage(next)
-            #expect(hasRoom())
             try bench.suggest(Self.typed + "lazy dog")
             #expect(hasRoom())
         }
