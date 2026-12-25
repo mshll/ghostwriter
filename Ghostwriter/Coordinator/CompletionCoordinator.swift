@@ -774,19 +774,15 @@ final class CompletionCoordinator {
             await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, trigger: trigger)
             return
         }
-        var onPartial: (@Sendable (String) -> Void)?
-        if mode == .draft {
-            onPartial = { [weak self] partial in
+        do {
+            let candidates = try await services.engine.complete(request) { [weak self] partial in
                 Task { @MainActor in self?.showDraftProgress(partial, from: snapshot, generation: id) }
             }
-        }
-        do {
-            let candidates = try await services.engine.complete(request, onPartial: onPartial)
             let done = ContinuousClock.now
             let stats = await services.engine.lastStats
             Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
             guard !Task.isCancelled else { return }
-            present(candidates.map(\.phrase), from: snapshot, kind: mode == .draft ? .draft : .completion)
+            present(candidates.map(\.phrase), from: snapshot, kind: .draft)
         } catch is CancellationError {
             return
         } catch {
@@ -1396,7 +1392,7 @@ final class CompletionCoordinator {
         }
         if preferences.autoFixTypos, automatic, fixes.count == 1, let fix = fixes.first, fix.endsText(snapshot.textBefore),
            Self.autoFixLanguages.contains(language ?? "") {
-            autoFix(fix, in: snapshot)
+            applyFixes([fix], ignoring: [fix.word], in: snapshot)
             return
         }
         let candidates = [Phrase(fixes.map(\.correction).joined(separator: " "))]
@@ -1470,11 +1466,17 @@ final class CompletionCoordinator {
     private func acceptTypos() {
         guard let current = suggestion, case .typos(let fixes) = current.kind, let snapshot = field else { return }
         hideSuggestion()
+        applyFixes(fixes, ignoring: [], in: snapshot)
+    }
+
+    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
+    private func applyFixes(_ fixes: [TypoFix], ignoring words: [String], in snapshot: FieldSnapshot) {
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: []), in: snapshot)
+        armUndo(.typed(edit, ignoring: words), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
+        lastTyping = .now
+        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
     }
 
     private func edit(applying fixes: [TypoFix], in snapshot: FieldSnapshot) -> Proofread? {
@@ -1488,12 +1490,6 @@ final class CompletionCoordinator {
         return edit
     }
 
-    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
-    private func continueAfter(_ edit: Proofread, in snapshot: FieldSnapshot) {
-        lastTyping = .now
-        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
-    }
-
     private func dismissOrIgnoreTypos() {
         guard case .typos(let fixes) = suggestion?.kind else {
             dismiss()
@@ -1501,14 +1497,6 @@ final class CompletionCoordinator {
         }
         fixes.forEach { preferences.ignoreTypo($0.word) }
         hideSuggestion()
-    }
-
-    private func autoFix(_ fix: TypoFix, in snapshot: FieldSnapshot) {
-        guard let edit = edit(applying: [fix], in: snapshot) else { return }
-        recordAcceptance(of: fix.correction, kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: [fix.word]), in: snapshot)
-        markChanged(TypoFix.correctedWords([fix], in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
     }
 
     // MARK: Undo
