@@ -69,6 +69,8 @@ final class CompletionCoordinator {
     private var autoSelectionTask: Task<Void, Never>?
     private var autoShownSelection: String?
     private var pointerMovedLast = false
+    private var caretMove: CaretMove?
+    private var caretStaging: Task<Void, Never>?
     private var insertion: Task<Void, Never>?
     private var lastTyping: ContinuousClock.Instant?
     private var pausedUntil: ContinuousClock.Instant?
@@ -351,6 +353,7 @@ final class CompletionCoordinator {
         typedSinceRead = ""
         editedSinceRead = false
         terminalSpaces = nil
+        caretMove = nil
     }
 
     private func textChanged(_ read: FieldSnapshot) {
@@ -360,6 +363,7 @@ final class CompletionCoordinator {
                 keyCommitPending = false
                 requestCompletion(for: snapshot)
             }
+            restageAtUnmovedCaret(snapshot)
             rereadLaggingTerminal(snapshot)
             return
         }
@@ -435,9 +439,13 @@ final class CompletionCoordinator {
         guard isTyping else {
             // A read that only moves the caret rect, style or title keeps the request for this text, such as one
             // asked for on demand.
-            guard !sameText else { return }
+            guard !sameText else {
+                restageAtUnmovedCaret(snapshot)
+                return
+            }
             hidePicker()
             detachSuggestions()
+            stageAtCaret(snapshot)
             return
         }
         if showEmojiPickerIfNeeded(for: snapshot) || deleteSettle != nil || checkTyposIfNeeded(for: snapshot) {
@@ -530,6 +538,7 @@ final class CompletionCoordinator {
         let pressed = HotKey(keyCode: event.keyCode, modifierFlags: NSEvent.ModifierFlags(rawValue: event.modifiers))
         guard !registeredKeys.contains(pressed), !isProofreadShortcut(pressed) else { return }
         pointerMovedLast = false
+        caretMove = CaretMove(event.kind)
         hideNotice()
         clearPendingUndo()
         if event.kind != .other {
@@ -647,7 +656,10 @@ final class CompletionCoordinator {
         pointerMovedLast = true
         proofreadTap.interrupt()
         // A click commits what an input method composes; a scroll leaves it.
-        if isClick { keyComposition.end() }
+        if isClick {
+            keyComposition.end()
+            caretMove = .click
+        }
         clearPendingUndo()
         endDeleting()
         guard field != nil else { return }
@@ -711,6 +723,7 @@ final class CompletionCoordinator {
     }
 
     private func startGeneration(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode, trigger: Trigger) {
+        caretStaging?.cancel()
         let delay: Duration = trigger != .manual && BuiltInAppRules.isTerminal(snapshot.app.bundleID) ? .milliseconds(30) : .zero
         generationCount += 1
         let id = generationCount
@@ -733,6 +746,7 @@ final class CompletionCoordinator {
     }
 
     private func cancelGeneration() {
+        caretStaging?.cancel()
         lastInline = nil
         guard let inFlight else { return }
         inFlight.task.cancel()
@@ -886,6 +900,33 @@ final class CompletionCoordinator {
         }
     }
 
+    // WARNING: keep the context's pins as they are, or the next key press builds another prompt than the staged one.
+    private func stageAtCaret(_ snapshot: FieldSnapshot) {
+        caretStaging?.cancel()
+        guard let caretMove, !power.prefersEconomy else { return }
+        let delay = caretMove.settleDelay(keyRepeatDelay: .seconds(NSEvent.keyRepeatDelay))
+        caretStaging = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard let self else { return }
+            self.caretMove = nil
+            var typed = snapshot
+            typed.textBefore += "a"
+            guard mayComplete(typed, forced: false), !isRenewingPins, contextStagings == 0, let context,
+                  let prompt = await stageablePrompt(for: snapshot, context: context, renewsPins: false),
+                  !Task.isCancelled, !isRenewingPins, contextStagings == 0 else { return }
+            _ = await stage(prompt, besideOnly: true)
+        }
+    }
+
+    private func restageAtUnmovedCaret(_ snapshot: FieldSnapshot) {
+        guard caretStaging?.isCancelled ?? true else { return }
+        stageAtCaret(snapshot)
+    }
+
     private func mayComplete(_ snapshot: FieldSnapshot, forced: Bool) -> Bool {
         guard case .ready = appState.modelStatus, snapshot.selectedText.isEmpty else { return false }
         guard !appState.isPaused(bundleID: snapshot.app.bundleID) else { return false }
@@ -1013,9 +1054,13 @@ final class CompletionCoordinator {
     }
 
     private func renewedPrompt(for snapshot: FieldSnapshot, context: SessionContext) async -> BuiltPrompt? {
+        await stageablePrompt(for: snapshot, context: context, renewsPins: true)
+    }
+
+    private func stageablePrompt(for snapshot: FieldSnapshot, context: SessionContext, renewsPins: Bool) async -> BuiltPrompt? {
         guard let builder = models.builder, mayStage(snapshot) else { return nil }
         let erasures = services.memory?.erasureCount
-        let prompt = await buildPrompt(for: snapshot, context: context, mode: .inline, renewsPins: true, builder: builder)
+        let prompt = await buildPrompt(for: snapshot, context: context, mode: .inline, renewsPins: renewsPins, builder: builder)
         return services.memory?.erasureCount == erasures ? prompt : nil
     }
 
