@@ -215,6 +215,27 @@ import Testing
         #expect(result.candidates.first?.text == "t sat on the")
     }
 
+    @Test(arguments: [true, false]) func aCancelledCheckLeavesTheSuggestionRunning(scores: Bool) async throws {
+        let expected = try final(await ToyEngine.make().settle(.toy("i saw the")))
+        let toy = await ToyEngine.make()
+        let subscription = toy.engine.suggestions(for: .toy("i saw the"))
+        _ = await toy.engine.runUnit()
+        let check = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            if scores {
+                _ = try await toy.engine.logprobs(of: [" cat"], after: "i saw a")
+            } else {
+                _ = try await toy.engine.rewrite(prompt: "i saw a", draft: " cat", maxTokens: 4)
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await check.value }
+        while await toy.engine.runUnit() != nil {}
+        var last: SuggestionUpdate?
+        for await update in subscription.updates { last = update }
+        #expect(last?.isFinal == true)
+        #expect(last?.candidates == expected.candidates)
+    }
+
     @Test func newerRequestEndsTheOlderStream() async throws {
         let toy = await ToyEngine.make()
         let older = toy.engine.suggestions(for: .toy("i saw the"))

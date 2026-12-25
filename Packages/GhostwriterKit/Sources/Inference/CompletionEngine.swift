@@ -264,6 +264,13 @@ public actor CompletionEngine {
         abort.cancel()
     }
 
+    /// Ends the running suggestion for a one-shot request, unless the request was cancelled before its turn came.
+    private func claim(_ ticket: Int) throws {
+        guard !Task.isCancelled, ticket == abort.ticket else { throw CancellationError() }
+        scheduler?.reset()
+        abort.begin(ticket)
+    }
+
     public nonisolated func score(prompt: String, continuation: String) async throws -> ContinuationScore {
         try await scores(prompt: prompt, continuations: [continuation], ticket: abort.ticket).first.flatMap { $0 }
             ?? ContinuationScore(logprob: 0, characters: 0, tokens: 0)
@@ -276,8 +283,7 @@ public actor CompletionEngine {
 
     private func scores(prompt: String, continuations: [String], ticket: Int) throws -> [ContinuationScore?] {
         guard let session else { throw InferenceError.notLoaded }
-        scheduler?.reset()
-        abort.begin(ticket)
+        try claim(ticket)
         return try session.scores(prompt: prompt, continuations: continuations, abort: abort)
     }
 
@@ -288,8 +294,7 @@ public actor CompletionEngine {
 
     private func rewrite(prompt: String, draft: String, maxTokens: Int, lookahead: Int, ticket: Int) throws -> Rewrite {
         guard let session else { throw InferenceError.notLoaded }
-        scheduler?.reset()
-        abort.begin(ticket)
+        try claim(ticket)
         return try session.rewrite(prompt: prompt, draft: draft, maxTokens: maxTokens, lookahead: lookahead, abort: abort)
     }
 
@@ -313,8 +318,7 @@ public actor CompletionEngine {
 
     private func complete(_ request: CompletionRequest, ticket: Int, onPartial: (@Sendable (String) -> Void)?) throws -> [Candidate] {
         guard let session else { throw InferenceError.notLoaded }
-        scheduler?.reset()
-        abort.begin(ticket)
+        try claim(ticket)
         var stats = GenerationStats()
         defer { lastStats = stats }
         return try Self.run(request, session: session, abort: abort, stats: &stats, onPartial: onPartial)
