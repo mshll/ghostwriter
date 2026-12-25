@@ -55,10 +55,20 @@ def bootstrap(ids: list[str], statistic, resamples: int) -> tuple[float, float]:
     return values[int(0.025 * resamples)], values[int(0.975 * resamples) - 1]
 
 
-def score_line(name: str, ids: list[str], on: dict, off: dict, resamples: int) -> str:
-    def bpc(rows: dict, picked: list[str]) -> float:
-        return sum(rows[i]["bits"] for i in picked) / sum(rows[i]["characters"] for i in picked)
+def bpc(rows: dict, ids: list[str]) -> float:
+    return sum(rows[i]["bits"] for i in ids) / sum(rows[i]["characters"] for i in ids)
 
+
+def saved(rows: dict, ids: list[str]) -> float:
+    return 1 - sum(rows[i]["keystrokes"] for i in ids) / sum(rows[i]["characters"] for i in ids)
+
+
+def useful(rows: dict, ids: list[str]) -> float:
+    shown = sum(rows[i]["shown"] for i in ids)
+    return sum(rows[i]["used"] for i in ids) / shown if shown else 0
+
+
+def score_line(name: str, ids: list[str], on: dict, off: dict, resamples: int) -> str:
     def ratio(picked: list[str]) -> float:
         return sum(on[i]["bits"] for i in picked) / sum(off[i]["bits"] for i in picked)
 
@@ -69,16 +79,9 @@ def score_line(name: str, ids: list[str], on: dict, off: dict, resamples: int) -
 
 
 def typing_line(name: str, ids: list[str], on: dict, off: dict, resamples: int) -> str:
-    def saved(rows: dict, picked: list[str]) -> float:
-        return 1 - sum(rows[i]["keystrokes"] for i in picked) / sum(rows[i]["characters"] for i in picked)
-
     def gain(picked: list[str]) -> float:
         saved = sum(off[i]["keystrokes"] - on[i]["keystrokes"] for i in picked)
         return saved / sum(on[i]["characters"] for i in picked)
-
-    def useful(rows: dict, picked: list[str]) -> float:
-        shown = sum(rows[i]["shown"] for i in picked)
-        return sum(rows[i]["used"] for i in picked) / shown if shown else 0
 
     low, high = bootstrap(ids, gain, resamples)
     return (f"| {name} | {len(ids)} | {100 * saved(off, ids):.1f}% | {100 * saved(on, ids):.1f}% | "

@@ -10,6 +10,8 @@ public final class MemoryStore: Sendable {
         var maxSessions = 5_000
         var maxEventAge: TimeInterval = 400 * 24 * 3_600
         var interval: TimeInterval = 3_600
+        /// A purge of more than this share of the writing rebuilds the full-text index.
+        var rebuildShare = 0.005
     }
 
     struct State {
@@ -43,14 +45,12 @@ public final class MemoryStore: Sendable {
     }
 
     init(
-        writer: any DatabaseWriter, retention: Retention = Retention(), calendar: Calendar = .autoupdatingCurrent,
-        now: Date = .now
+        writer: any DatabaseWriter, retention: Retention = Retention(), calendar: Calendar = .autoupdatingCurrent
     ) throws {
         self.writer = writer
         self.retention = retention
         self.calendar = calendar
         try Schema.migrator.migrate(writer)
-        try purge(now: now)
     }
 
     public static func inMemory() throws -> MemoryStore {
@@ -58,7 +58,9 @@ public final class MemoryStore: Sendable {
     }
 
     static func inMemory(retention: Retention, calendar: Calendar = .autoupdatingCurrent) throws -> MemoryStore {
-        try MemoryStore(writer: DatabaseQueue(configuration: configuration(key: nil)), retention: retention, calendar: calendar)
+        let store = try MemoryStore(writer: DatabaseQueue(configuration: configuration(key: nil)), retention: retention, calendar: calendar)
+        try store.purge(now: .now)
+        return store
     }
 
     /// Deleted rows are overwritten with zeros, so erased writing does not linger in free pages.
@@ -111,16 +113,27 @@ public final class MemoryStore: Sendable {
         if purgeDue { try purge(now: now) }
     }
 
+    /// The sessions retention leaves room for, newest first. `importSessions` adds only these.
+    public func importable(_ sessions: [WritingSession]) -> [WritingSession] {
+        importable(sessions, now: .now)
+    }
+
+    private func importable(_ sessions: [WritingSession], now: Date) -> [WritingSession] {
+        let cutoff = now.addingTimeInterval(-retention.maxAge)
+        return Array(
+            sessions
+                .filter { $0.updatedAt >= cutoff }
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(retention.maxSessions)
+        )
+    }
+
     /// Adds sessions whose keys are new and leaves existing ones untouched. Returns how many of them
     /// are still stored after retention runs.
     @discardableResult
     public func importSessions(_ sessions: [WritingSession]) throws -> Int {
         let now = Date.now
-        let cutoff = now.addingTimeInterval(-retention.maxAge)
-        let recent = sessions
-            .filter { $0.updatedAt >= cutoff }
-            .sorted { $0.updatedAt > $1.updatedAt }
-            .prefix(retention.maxSessions)
+        let recent = importable(sessions, now: now)
         let added = try writer.write { db in
             var added: [String] = []
             for session in recent {
@@ -156,25 +169,24 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    /// Deletes the writing, then rebuilds the full-text index, compacts the file and empties the
+    /// Deletes the writing and rebuilds the full-text index, then compacts the file and empties the
     /// write-ahead log, so no erased words remain in the database files.
     public func eraseWriting(bundleID: String?) throws {
         let removed = try writer.write { db in
-            if let bundleID {
-                try db.execute(sql: "DELETE FROM writing_sessions WHERE bundleID = ?", arguments: [bundleID])
-            } else {
-                try db.execute(sql: "DELETE FROM writing_sessions")
+            let removed = try WritingIndex.rebuild(db) {
+                if let bundleID {
+                    try db.execute(sql: "DELETE FROM writing_sessions WHERE bundleID = ?", arguments: [bundleID])
+                } else {
+                    try db.execute(sql: "DELETE FROM writing_sessions")
+                }
+                return db.changesCount
             }
-            let removed = db.changesCount
-            try db.execute(sql: "INSERT INTO writing_sessions_ft(writing_sessions_ft) VALUES('rebuild')")
             state.withLock { $0.erasures.append(bundleID) }
             return removed
         }
         state.withLock { $0.writingChanged() }
         try writer.vacuum()
-        try writer.barrierWriteWithoutTransaction { db in
-            _ = try db.checkpoint(.truncate)
-        }
+        try emptyLog()
         Self.log.info("Erased \(removed) writing sessions")
     }
 
@@ -184,6 +196,18 @@ public final class MemoryStore: Sendable {
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM writing_sessions WHERE bundleID = ?", arguments: [bundleID]) ?? 0
             } else {
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM writing_sessions") ?? 0
+            }
+        }
+    }
+
+    /// Call it once after opening the store. Until a purge succeeds, reads leave out what it would delete.
+    @discardableResult
+    public func purgeInBackground() -> Task<Void, Never> {
+        Task.detached(priority: .utility) { [self] in
+            do {
+                try purge(now: .now)
+            } catch {
+                Self.log.error("Purging writing failed: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -198,33 +222,63 @@ public final class MemoryStore: Sendable {
                 sql: "DELETE FROM suggestion_counts WHERE day < ?",
                 arguments: [dayKey(now.addingTimeInterval(-retention.maxEventAge))]
             )
-            try db.execute(
-                sql: "DELETE FROM writing_sessions WHERE updatedAt < ?",
-                arguments: [now.addingTimeInterval(-retention.maxAge)]
-            )
-            var removed = db.changesCount
-            try db.execute(
-                sql: """
-                    DELETE FROM writing_sessions WHERE id IN (
-                        SELECT id FROM writing_sessions ORDER BY updatedAt DESC, id DESC LIMIT -1 OFFSET ?
-                    )
-                    """,
-                arguments: [retention.maxSessions]
-            )
-            removed += db.changesCount
-            let passwordManagers = PasswordManagers.bundleIDs
-            try db.execute(
-                sql: "DELETE FROM writing_sessions WHERE bundleID IN (\(databaseQuestionMarks(count: passwordManagers.count)))",
-                arguments: StatementArguments(passwordManagers)
-            )
-            removed += db.changesCount
-            return removed
+            let expired = try expiredWriting(db, now: now)
+            let total = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM writing_sessions") ?? 0
+            let delete = { try db.execute(sql: "DELETE FROM writing_sessions WHERE id IN (\(Self.list(expired)))") }
+            if Double(expired.count) > Double(total) * retention.rebuildShare {
+                try WritingIndex.rebuild(db, after: delete)
+            } else {
+                try delete()
+            }
+            return expired.count
         }
         state.withLock { state in
             state.lastPurge = now
             if removed > 0 { state.writingChanged() }
         }
-        if removed > 0 { Self.log.info("Purged \(removed) writing sessions") }
+        guard removed > 0 else { return }
+        Self.log.info("Purged \(removed) writing sessions")
+        do {
+            try emptyLog()
+        } catch {
+            Self.log.error("Emptying the write-ahead log after a purge failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func expiredWriting(_ db: Database, now: Date) throws -> Set<Int64> {
+        let passwordManagers = PasswordManagers.bundleIDs
+        return try Int64.fetchSet(
+            db,
+            sql: """
+                SELECT id FROM writing_sessions WHERE updatedAt < ?
+                UNION ALL
+                SELECT id FROM (SELECT id FROM writing_sessions ORDER BY updatedAt DESC, id DESC LIMIT -1 OFFSET ?)
+                UNION ALL
+                SELECT id FROM writing_sessions WHERE bundleID IN (\(databaseQuestionMarks(count: passwordManagers.count)))
+                """,
+            arguments: [now.addingTimeInterval(-retention.maxAge), retention.maxSessions] + StatementArguments(passwordManagers)
+        )
+    }
+
+    /// Every read of saved text goes through here and leaves out the ids in `hidden`, an SQL list. It holds what the
+    /// first purge has yet to delete.
+    func readWriting<T>(_ body: (_ db: Database, _ hidden: String) throws -> T) throws -> T {
+        // WARNING: Look before the read starts. The purge may end after it, and the read would still see the old rows.
+        let isPurged = state.withLock { $0.lastPurge != .distantPast }
+        return try writer.read { db in
+            try body(db, isPurged ? "" : Self.list(expiredWriting(db, now: .now)))
+        }
+    }
+
+    private static func list(_ ids: Set<Int64>) -> String {
+        ids.map(String.init).joined(separator: ", ")
+    }
+
+    /// Copies the write-ahead log into the database file, which overwrites deleted writing there, and empties the log.
+    private func emptyLog() throws {
+        try writer.barrierWriteWithoutTransaction { db in
+            _ = try db.checkpoint(.truncate)
+        }
     }
 
     public func recordAcceptance(_ event: AcceptanceEvent) throws {
@@ -253,11 +307,7 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    public func appStats(days: Int) throws -> [AppStat] {
-        try appStats(days: days, now: .now)
-    }
-
-    func appStats(days: Int, now: Date) throws -> [AppStat] {
+    public func appStats(days: Int, now: Date = .now) throws -> [AppStat] {
         guard let first = firstDayKey(days: days, now: now) else { return [] }
         let (accepted, counted) = try writer.read { db in
             (
@@ -297,11 +347,7 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    public func kindStats(days: Int) throws -> [KindStat] {
-        try kindStats(days: days, now: .now)
-    }
-
-    func kindStats(days: Int, now: Date) throws -> [KindStat] {
+    public func kindStats(days: Int, now: Date = .now) throws -> [KindStat] {
         guard let first = firstDayKey(days: days, now: now) else { return [] }
         let rows = try writer.read { db in
             try Row.fetchAll(
@@ -329,11 +375,7 @@ public final class MemoryStore: Sendable {
         return dayKey(first)
     }
 
-    public func dailyStats(days: Int) throws -> [DailyStat] {
-        try dailyStats(days: days, now: .now)
-    }
-
-    func dailyStats(days: Int, now: Date) throws -> [DailyStat] {
+    public func dailyStats(days: Int, now: Date = .now) throws -> [DailyStat] {
         guard days > 0 else { return [] }
         let today = calendar.startOfDay(for: now)
         let dates = (0..<days).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }

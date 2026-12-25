@@ -92,8 +92,7 @@ public final class HotKeyCenter {
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         else { return false }
         log.debug("Hot key \(stale.hotKey.keyCode) fired after it was unregistered; passing it on")
-        let flags = CGEventFlags(rawValue: UInt64(stale.hotKey.modifierFlags.rawValue))
-        TextInserter.postKeyPress(keyCode: Int(stale.hotKey.keyCode), flags: flags, to: pid)
+        TextInserter.post(stale.hotKey, to: pid)
         return true
     }
 }

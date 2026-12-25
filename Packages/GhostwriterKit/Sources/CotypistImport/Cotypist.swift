@@ -1,6 +1,7 @@
 import Foundation
 import GWCore
 import Memory
+import Prompting
 import Security
 import os
 
@@ -45,6 +46,15 @@ public struct Cotypist: Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// Adds `sessions` to `memory`, and returns how many of them it keeps. Detecting a language takes over a millisecond
+    /// per text, so it runs only on the ones `memory` has room for.
+    public static func store(_ sessions: [WritingSession], in memory: MemoryStore) throws -> Int {
+        var kept = memory.importable(sessions)
+        let languages = LanguageDetector.dominantLanguages(of: kept.reversed().map(\.text))
+        for (index, language) in zip(kept.indices.reversed(), languages) { kept[index].language = language }
+        return try memory.importSessions(kept)
+    }
+
     /// Asks macOS for the database key, which shows a keychain prompt, so call it off the main thread.
     public func load() throws(CotypistError) -> CotypistData {
         guard isInstalled else { throw .notFound }
@@ -54,8 +64,6 @@ public struct Cotypist: Sendable {
         } catch .unreadable {
             Self.log.info("Retrying the Cotypist import in case Cotypist was writing")
             return try read(passphrase: passphrase)
-        } catch {
-            throw error
         }
     }
 

@@ -59,15 +59,12 @@ extension Preferences {
 
 private struct AvailabilityRow: View {
     var body: some View {
-        if WritingAssistant.isAvailable {
+        if let reason = WritingAssistant.unavailableReason {
+            Label(reason, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+        } else {
             Label("Apple Intelligence is ready", systemImage: "apple.intelligence")
                 .foregroundStyle(.secondary)
-        } else {
-            Label(
-                WritingAssistant.unavailableReason ?? "Apple Intelligence is unavailable, so selection actions are hidden.",
-                systemImage: "exclamationmark.triangle"
-            )
-            .foregroundStyle(.orange)
         }
     }
 }

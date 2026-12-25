@@ -385,7 +385,7 @@ func runTab(_ options: Options) async {
     await wait(2)
     let app = requireFrontmost(options)
     let before = readFocusedField()?.value ?? ""
-    TextInserter.postTab(to: app.processIdentifier)
+    TextInserter.post(.tab, to: app.processIdentifier)
     await wait(0.3)
     let after = readFocusedField()?.value ?? ""
     print("tabs before \(before.filter { $0 == "\t" }.count), after \(after.filter { $0 == "\t" }.count)")
@@ -462,9 +462,9 @@ func runHotKey(_ options: Options) async {
     results.append(("unregistered: Tab reaches the app", presses.value == 1 && tabs() == tabsStart + 1))
 
     center.register(.tab, action: action)
-    TextInserter.postTab(to: app.processIdentifier)
+    TextInserter.post(.tab, to: app.processIdentifier)
     await wait(0.3)
-    results.append(("registered: postTab(to:) bypasses the hot key", presses.value == 1 && tabs() == tabsStart + 2))
+    results.append(("registered: post(.tab, to:) bypasses the hot key", presses.value == 1 && tabs() == tabsStart + 2))
 
     postMarkedKeyThroughHID(keyCode: kVK_Tab)
     await wait(0.3)

@@ -147,10 +147,10 @@ import Testing
     @Test func echoGuardCatchesCopiedSpans() throws {
         let source = "Hi Dana, thanks for sending the revised budget for the spring launch over so quickly."
         let grams = TextRules.wordGrams(TextRules.words(source), length: TextRules.echoWords)
-        #expect(TextRules.echoes(" thanks for sending the revised budget for the spring", source: source, sourceGrams: grams))
-        #expect(TextRules.echoes(" we can meet, we can talk, we can meet, we can talk, we can meet", source: "", sourceGrams: []))
-        #expect(TextRules.echoes(" the revised budget for the spring launch over so", source: source, sourceGrams: []))
-        #expect(!TextRules.echoes(" I will review it tomorrow morning and reply", source: source, sourceGrams: grams))
+        #expect(TextRules.echoStart(" thanks for sending the revised budget for the spring", source: source, sourceGrams: grams) != nil)
+        #expect(TextRules.echoStart(" we can meet, we can talk, we can meet, we can talk, we can meet", source: "", sourceGrams: []) != nil)
+        #expect(TextRules.echoStart(" the revised budget for the spring launch over so", source: source, sourceGrams: []) != nil)
+        #expect(TextRules.echoStart(" I will review it tomorrow morning and reply", source: source, sourceGrams: grams) == nil)
 
         let draft = " Sounds good. Hi Dana, thanks for sending the revised budget for the spring"
         let start = try #require(TextRules.echoStart(draft, source: source, sourceGrams: grams))
@@ -279,5 +279,21 @@ import Testing
             // Expected unless the draft finished before the cancel.
         }
         await engine.unload()
+    }
+}
+
+@Suite struct ModelLoadTests {
+    @Test(arguments: [nil, Data(), Data("GGUF".utf8), Data(repeating: 7, count: 4096)] as [Data?])
+    func aFileThatIsNoModelFailsWithItsName(contents: Data?) async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "gw-load-\(UUID().uuidString).gguf")
+        if let contents { try contents.write(to: file) }
+        defer { if contents != nil { #expect(throws: Never.self) { try FileManager.default.removeItem(at: file) } } }
+        let engine = CompletionEngine()
+        await #expect { try await engine.load(modelAt: file, config: EngineConfig()) } throws: { error in
+            guard case InferenceError.modelLoadFailed(let name) = error else { return false }
+            return name == file.lastPathComponent
+        }
+        #expect(await !engine.isLoaded)
+        #expect(engine.tokenizer == nil)
     }
 }

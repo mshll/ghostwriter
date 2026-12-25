@@ -89,6 +89,8 @@ final class CompletionCoordinator {
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
+    /// The proofread is looking for errors and has not changed the field yet.
+    private var isFindingErrors = false
     private var notice: Task<Void, Never>?
     private var contextStagings = 0
     private var isRenewingPins = false
@@ -547,6 +549,9 @@ final class CompletionCoordinator {
         if selectionActions.isPassive {
             selectionActions.dismiss()
         }
+        if [.character, .deleteBackward, .deleteForward, .returnKey, .tab].contains(event.kind) {
+            cancelChecks()
+        }
         switch event.kind {
         case .character:
             lastTyping = .now
@@ -607,6 +612,13 @@ final class CompletionCoordinator {
         case .other:
             break
         }
+    }
+
+    /// Typing makes the result of a proofread or typo check useless, but not the work: each scoring or rewrite step ends
+    /// the suggestion request that waits in the engine, so no suggestion shows until the last step.
+    private func cancelChecks() {
+        typoCheck?.cancel()
+        if isFindingErrors { proofreading?.cancel() }
     }
 
     /// Accept keys can fire before the field read that follows a keystroke, so the suggestion and the
@@ -797,19 +809,15 @@ final class CompletionCoordinator {
             await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, trigger: trigger)
             return
         }
-        var onPartial: (@Sendable (String) -> Void)?
-        if mode == .draft {
-            onPartial = { [weak self] partial in
+        do {
+            let candidates = try await services.engine.complete(request) { [weak self] partial in
                 Task { @MainActor in self?.showDraftProgress(partial, from: snapshot, generation: id) }
             }
-        }
-        do {
-            let candidates = try await services.engine.complete(request, onPartial: onPartial)
             let done = ContinuousClock.now
             let stats = await services.engine.lastStats
             Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
             guard !Task.isCancelled else { return }
-            present(candidates.map(\.phrase), from: snapshot, kind: mode == .draft ? .draft : .completion)
+            present(candidates.map(\.phrase), from: snapshot, kind: .draft)
         } catch is CancellationError {
             return
         } catch {
@@ -1380,7 +1388,7 @@ final class CompletionCoordinator {
     private func passTab() {
         guard let pid = field?.app.pid else { return }
         hideSuggestion()
-        TextInserter.postTab(to: pid)
+        TextInserter.post(.tab, to: pid)
     }
 
     private func insert(_ insertion: (text: String, replacing: Int), into snapshot: FieldSnapshot, kind: AcceptanceEvent.Kind) {
@@ -1508,7 +1516,7 @@ final class CompletionCoordinator {
         }
         if preferences.autoFixTypos, automatic, fixes.count == 1, let fix = fixes.first, fix.endsText(snapshot.textBefore),
            Self.autoFixLanguages.contains(language ?? "") {
-            autoFix(fix, in: snapshot)
+            applyFixes([fix], ignoring: [fix.word], in: snapshot)
             return
         }
         let candidates = [Phrase(fixes.map(\.correction).joined(separator: " "))]
@@ -1530,7 +1538,7 @@ final class CompletionCoordinator {
 
     private func typoScorer(
         for snapshot: FieldSnapshot, before textBefore: String, after suffix: String
-    ) async -> (@Sendable (String) async throws -> Double)? {
+    ) async -> TypoJudge.Score? {
         guard case .ready = appState.modelStatus, let builder = models.builder else { return nil }
         var before = snapshot
         before.textBefore = textBefore
@@ -1538,14 +1546,8 @@ final class CompletionCoordinator {
         let prompt = await buildPrompt(for: before, context: await currentContext(), mode: .inline, builder: builder)
         let engine = services.engine
         let (text, partial) = (prompt.text, prompt.partialWord)
-        return { candidate in
-            let scored = try await engine.score(prompt: text, continuation: partial + candidate + suffix)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        return { candidates in try await engine.logprobs(of: candidates.map { partial + $0 + suffix }, after: text) }
     }
-
-    private struct UnscoredContinuation: Error {}
 
     /// Underlines the misspelled words and shows the text as it reads fixed, in a card below the caret's line.
     private func showTypos(_ fixes: [TypoFix], in snapshot: FieldSnapshot) -> Bool {
@@ -1582,11 +1584,17 @@ final class CompletionCoordinator {
     private func acceptTypos() {
         guard let current = suggestion, case .typos(let fixes) = current.kind, let snapshot = field else { return }
         hideSuggestion()
+        applyFixes(fixes, ignoring: [], in: snapshot)
+    }
+
+    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
+    private func applyFixes(_ fixes: [TypoFix], ignoring words: [String], in snapshot: FieldSnapshot) {
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: []), in: snapshot)
+        armUndo(.typed(edit, ignoring: words), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
+        lastTyping = .now
+        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
     }
 
     private func edit(applying fixes: [TypoFix], in snapshot: FieldSnapshot) -> Proofread? {
@@ -1600,12 +1608,6 @@ final class CompletionCoordinator {
         return edit
     }
 
-    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
-    private func continueAfter(_ edit: Proofread, in snapshot: FieldSnapshot) {
-        lastTyping = .now
-        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
-    }
-
     private func dismissOrIgnoreTypos() {
         guard case .typos(let fixes) = suggestion?.kind else {
             dismiss()
@@ -1613,14 +1615,6 @@ final class CompletionCoordinator {
         }
         fixes.forEach { preferences.ignoreTypo($0.word) }
         hideSuggestion()
-    }
-
-    private func autoFix(_ fix: TypoFix, in snapshot: FieldSnapshot) {
-        guard let edit = edit(applying: [fix], in: snapshot) else { return }
-        recordAcceptance(of: fix.correction, kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: [fix.word]), in: snapshot)
-        markChanged(TypoFix.correctedWords([fix], in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
     }
 
     // MARK: Undo
@@ -2033,6 +2027,8 @@ final class CompletionCoordinator {
         }
         showNotice(.busy, in: snapshot, for: nil)
         let outcome: Corrector.Outcome
+        isFindingErrors = true
+        defer { isFindingErrors = false }
         do {
             outcome = try await Corrector().corrections(
                 in: scope.text, language: language, propose: propose, score: score,
@@ -2063,6 +2059,7 @@ final class CompletionCoordinator {
             showNotice(failed ? Badge("Proofread failed", icon: .alert) : Badge("No errors", icon: .check), in: latest)
             return
         }
+        isFindingErrors = false
         guard await keysReleased(in: latest) else { return }
         let correction = Correction(scope: scope, edits: outcome.edits)
         let applied = await perform(
@@ -2113,11 +2110,7 @@ final class CompletionCoordinator {
     private func correctionScorer() async -> EditVerifier.Score? {
         guard case .ready = appState.modelStatus else { return nil }
         let engine = services.engine
-        return { before, continuation in
-            let scored = try await engine.score(prompt: before, continuation: continuation)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        return { before, continuations in try await engine.logprobs(of: continuations, after: before) }
     }
 
     /// Marks the corrected text before the caret, from the first corrected word, as inserted, so it is not saved

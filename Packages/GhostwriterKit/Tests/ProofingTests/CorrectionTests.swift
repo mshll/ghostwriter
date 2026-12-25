@@ -72,42 +72,42 @@ import Testing
     private static let edits = TextEdit.edits(from: "teh cat sat on teh mat", to: "the cat sat on the mat")
 
     @Test func keepsAnEditTheModelPrefersByTheMargin() async throws {
-        let verified = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat") { _, continuation in
+        let verified = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat", score: each { _, continuation in
             continuation.hasPrefix("the") ? -1 : -9
-        }
+        })
         #expect(verified.accepted == Self.edits)
     }
 
     @Test func dropsAnEditBelowTheMargin() async throws {
-        let verified = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat") { before, continuation in
+        let verified = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat", score: each { before, continuation in
             guard before.isEmpty else { return continuation.hasPrefix("the") ? -5 : -4 }
             return continuation.hasPrefix("the") ? -1 : -9
-        }
+        })
         #expect(verified.accepted == [Self.edits[0]])
         #expect(verified.margins == [8, -1])
     }
 
     @Test func scoresLaterEditsAfterTheEarlierOnesTheModelPrefers() async throws {
         let befores = Seen()
-        _ = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat") { before, continuation in
+        _ = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat", score: each { before, continuation in
             await befores.add(before)
             return continuation.hasPrefix("the") ? -1 : -9
-        }
+        })
         #expect(await befores.seen.last == "the cat sat on ")
     }
 
     @Test func comparesBothWordsWithTheSameTextAfter() async throws {
         let continuations = Seen()
-        _ = try await EditVerifier(margin: 2).verify([Self.edits[1]], in: "teh cat sat on teh mat. Then it left.") { _, continuation in
+        _ = try await EditVerifier(margin: 2).verify([Self.edits[1]], in: "teh cat sat on teh mat. Then it left.", score: each { _, continuation in
             await continuations.add(continuation)
             return 0
-        }
+        })
         #expect(await continuations.seen == ["teh mat.", "the mat."])
     }
 
     @Test func aFailedScoreDropsTheEdit() async throws {
         struct Failure: Error {}
-        let verified = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat") { _, _ in throw Failure() }
+        let verified = try await EditVerifier(margin: 2).verify(Self.edits, in: "teh cat sat on teh mat", score: each { _, _ in throw Failure() })
         #expect(verified.accepted.isEmpty)
     }
 }
@@ -117,10 +117,10 @@ import Testing
     @Test func readsTheTextAfterAnEditOnlyUpToTheNextEdit() async throws {
         let edits = TextEdit.edits(from: "teh cat sat on teh mat", to: "the cat sat on the mat")
         let continuations = Seen()
-        _ = try await EditVerifier(margin: 2).verify(edits, in: "teh cat sat on teh mat") { _, continuation in
+        _ = try await EditVerifier(margin: 2).verify(edits, in: "teh cat sat on teh mat", score: each { _, continuation in
             await continuations.add(continuation)
             return 0
-        }
+        })
         #expect(await continuations.seen.prefix(2) == ["teh cat sat on ", "the cat sat on "])
     }
 
@@ -131,10 +131,10 @@ import Testing
             EditVerifier.Candidates(range: 15..<18, replacements: ["the"]),
         ]
         let reads = Seen()
-        let edits = try await EditVerifier.best(of: words, in: text, textAfterLimit: 120) { before, continuation in
+        let edits = try await EditVerifier.best(of: words, in: text, textAfterLimit: 120, score: each { before, continuation in
             await reads.add(before + "|" + continuation)
             return continuation.hasPrefix("the") ? -1 : -5
-        }
+        })
         #expect(edits.map(\.margin) == [4, 4])
         #expect(await reads.seen == [
             "|teh cat sat on ", "|the cat sat on ", "the cat sat on |teh mat", "the cat sat on |the mat",
@@ -148,10 +148,10 @@ import Testing
             EditVerifier.Candidates(range: 15..<18, replacements: ["the"]),
         ]
         let reads = Seen()
-        let edits = try await EditVerifier.best(of: words, in: text, textAfterLimit: 120) { before, continuation in
+        let edits = try await EditVerifier.best(of: words, in: text, textAfterLimit: 120, score: each { before, continuation in
             await reads.add(before)
             return continuation.hasPrefix("the") ? -1 : continuation.hasPrefix("tea") ? -7 : -5
-        }
+        })
         #expect(edits.map(\.margin) == [-2, 4])
         #expect(await reads.seen.last == "teh cat sat on ")
     }
@@ -276,7 +276,7 @@ private actor Seen {
         let outcome = try await corrector.corrections(
             in: "I think its a nice car", language: "en",
             propose: { _ in "I think it's a nice automobile" },
-            score: { _, continuation in continuation.hasPrefix("it's") ? -1 : continuation.hasPrefix("automobile") ? -9 : -5 }
+            score: each { _, continuation in continuation.hasPrefix("it's") ? -1 : continuation.hasPrefix("automobile") ? -9 : -5 }
         )
         #expect(outcome.edits.map(\.replacement) == ["it's"])
     }
@@ -285,14 +285,14 @@ private actor Seen {
         let outcome = try await corrector.corrections(
             in: "I think its a nice car tomorow", language: "en",
             propose: { _ in "I think it's a nice car tomorow" },
-            score: { _, continuation in continuation.hasPrefix("it's") || continuation.hasPrefix("tomorrow") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("it's") || continuation.hasPrefix("tomorrow") ? -1 : -9 }
         )
         #expect(outcome.edits.map(\.replacement) == ["it's", "tomorrow"])
     }
 
     @Test func anEditBothSourcesProposeNeedsASmallerMargin() async throws {
         let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, agreedMargin: 0.5)
-        let score: EditVerifier.Score = { _, continuation in continuation.hasPrefix("tomorrow") ? -4 : -5 }
+        let score = each { _, continuation in continuation.hasPrefix("tomorrow") ? -4 : -5 }
         let agreed = try await corrector.corrections(
             in: "see you tomorow", language: "en", propose: { _ in "see you tomorrow" }, score: score
         )
@@ -303,13 +303,13 @@ private actor Seen {
 
     @Test func aWordWrittenOftenIsFixedOnlyWhenTheWritingModelAgrees() async throws {
         let corrector = Corrector(proposedMargin: 3, spellingMargin: 3, agreedMargin: 0.5)
-        let score: EditVerifier.Score = { _, continuation in continuation.hasPrefix("tomorrow") ? -4 : -5 }
+        let score = each { _, continuation in continuation.hasPrefix("tomorrow") ? -4 : -5 }
         let agreed = try await corrector.corrections(
             in: "see you tomorow", language: "en", propose: { _ in "see you tomorrow" }, score: score, isKnownWord: { _ in true }
         )
         #expect(agreed.edits.map(\.replacement) == ["tomorrow"])
         let alone = try await corrector.corrections(
-            in: "see you tomorow", language: "en", propose: nil, score: { _, continuation in continuation.hasPrefix("tomorrow") ? -1 : -9 },
+            in: "see you tomorow", language: "en", propose: nil, score: each { _, continuation in continuation.hasPrefix("tomorrow") ? -1 : -9 },
             isKnownWord: { _ in true }
         )
         #expect(alone.edits.isEmpty)
@@ -320,7 +320,7 @@ private actor Seen {
             in: "Its fine. We met on monday and then we left early.", language: "en",
             propose: { _ in "It's fine." },
             // Deleting the rest leaves nothing to score after it, which reads as more likely than any text.
-            score: { _, continuation in continuation.hasPrefix("It's") || continuation.allSatisfy(\.isWhitespace) ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("It's") || continuation.allSatisfy(\.isWhitespace) ? -1 : -9 }
         )
         #expect(outcome.edits.map(\.replacement) == ["It's"])
     }
@@ -333,7 +333,7 @@ private actor Seen {
                 events.withLock { $0.append("propose") }
                 return text
             },
-            score: { _, _ in
+            score: each { _, _ in
                 events.withLock { $0.append("score") }
                 return -1
             },
@@ -346,7 +346,7 @@ private actor Seen {
         let befores = Mutex<Set<String>>([])
         _ = try await corrector.corrections(
             in: "dont know", language: "en", propose: { _ in "don't know" },
-            score: { before, _ in
+            score: each { before, _ in
                 befores.withLock { _ = $0.insert(before) }
                 return -1
             },
@@ -360,17 +360,32 @@ private actor Seen {
         struct Unsupported: Error {}
         let outcome = try await corrector.corrections(
             in: "see you tomorow", language: "en", propose: { _ in throw Unsupported() },
-            score: { _, continuation in continuation.hasPrefix("tomorrow") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("tomorrow") ? -1 : -9 }
         )
         #expect(outcome.edits.map(\.replacement) == ["tomorrow"])
         #expect(outcome.proposerError is Unsupported)
+    }
+
+    @Test func aTextThatCannotBeScoredDropsOnlyItsOwnEdit() async throws {
+        let edits = TextEdit.edits(from: "teh cat sat on teh mat", to: "the cat sat on the mat")
+        let score: EditVerifier.Score = { before, continuations in
+            continuations.map { before.isEmpty && $0.hasPrefix("the") ? nil : $0.hasPrefix("the") ? -1 : -9 }
+        }
+        let verified = try await EditVerifier(margin: 2).verify(edits, in: "teh cat sat on teh mat", score: score)
+        #expect(verified.margins == [nil, 8])
+        let best = try await EditVerifier.best(
+            of: [.init(range: 0..<3, replacements: ["the", "ten"]), .init(range: 15..<18, replacements: ["the"])],
+            in: Array("teh cat sat on teh mat"), textAfterLimit: 120, score: score
+        )
+        #expect(best.map(\.edit.replacement) == ["ten", "the"])
+        #expect(best.map(\.margin) == [0, 8])
     }
 
     @Test func leavesIgnoredAndKnownWordsAlone() async throws {
         let outcome = try await corrector.corrections(
             in: "Ask Lindqvist about teh plan tomorow", language: "en",
             propose: { _ in "Ask Lindquist about the plan tomorow" },
-            score: { _, continuation in
+            score: each { _, continuation in
                 ["Lindquist", "the", "tomorrow"].contains { continuation.hasPrefix($0) } ? -1 : -9
             },
             ignoredWords: ["lindqvist"], isKnownWord: { $0 == "tomorow" }
@@ -382,7 +397,7 @@ private actor Seen {
         let outcome = try await Corrector(proposedMargin: 3, spellingMargin: 3, agreedMargin: 0.5).corrections(
             in: "The new build doesnt open on my laptop.", language: "en",
             propose: { _ in "The new build doesn\u{2019}t open on my laptop." },
-            score: { _, continuation in continuation.hasPrefix("doesn\u{2019}t") || continuation.hasPrefix("doesn't") ? -4 : -5 },
+            score: each { _, continuation in continuation.hasPrefix("doesn\u{2019}t") || continuation.hasPrefix("doesn't") ? -4 : -5 },
             isKnownWord: { _ in true }
         )
         #expect(outcome.edits == [TextEdit(range: 14..<20, original: "doesnt", replacement: "doesn't")])
@@ -393,7 +408,7 @@ private actor Seen {
         let outcome = try await corrector.corrections(
             in: "The new build doesnt open on my laptop.", language: "en",
             propose: { _ in "The new build does not open on my laptop." },
-            score: { _, continuation in continuation.hasPrefix("does not") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("does not") ? -1 : -9 }
         )
         #expect(outcome.counts.keptProposed == 1)
         #expect(outcome.edits == [TextEdit(range: 14..<20, original: "doesnt", replacement: "doesn't")])
@@ -402,7 +417,7 @@ private actor Seen {
     @Test func anExpansionBeforePunctuationLosesToTheApostrophe() async throws {
         let outcome = try await corrector.corrections(
             in: "It just doesnt.", language: "en", propose: { _ in "It just does not." },
-            score: { _, continuation in continuation.hasPrefix("does not") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("does not") ? -1 : -9 }
         )
         #expect(outcome.edits == [TextEdit(range: 8..<14, original: "doesnt", replacement: "doesn't")])
     }
@@ -410,7 +425,7 @@ private actor Seen {
     @Test func aWritingModelEditOverMoreThanTheContractionWins() async throws {
         let outcome = try await corrector.corrections(
             in: "i dont know", language: "en", propose: { _ in "I don't know" },
-            score: { _, continuation in continuation.hasPrefix("I don't") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("I don't") ? -1 : -9 }
         )
         #expect(outcome.edits == [TextEdit(range: 0..<6, original: "i dont", replacement: "I don't")])
         #expect(outcome.counts.contractions == 0)
@@ -419,12 +434,12 @@ private actor Seen {
     @Test func aWritingModelEditThatFixesMoreThanTheApostropheWins() async throws {
         let capitalised = try await corrector.corrections(
             in: "dont worry about it.", language: "en", propose: { _ in "Don't worry about it." },
-            score: { _, continuation in continuation.hasPrefix("Don't") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("Don't") ? -1 : -9 }
         )
         #expect(capitalised.edits.map(\.replacement) == ["Don't"])
         let agreement = try await corrector.corrections(
             in: "he dont care", language: "en", propose: { _ in "he doesn't care" },
-            score: { _, continuation in continuation.hasPrefix("doesn't") ? -1 : -9 }
+            score: each { _, continuation in continuation.hasPrefix("doesn't") ? -1 : -9 }
         )
         #expect(agreement.edits.map(\.replacement) == ["doesn't"])
         #expect(agreement.counts.contractions == 0)
@@ -432,7 +447,7 @@ private actor Seen {
 
     @Test func anIgnoredContractionIsLeftAlone() async throws {
         let outcome = try await corrector.corrections(
-            in: "it doesnt open", language: "en", propose: nil, score: { _, _ in -1 }, ignoredWords: ["doesnt"]
+            in: "it doesnt open", language: "en", propose: nil, score: each { _, _ in -1 }, ignoredWords: ["doesnt"]
         )
         #expect(outcome.edits.isEmpty)
     }
@@ -499,9 +514,9 @@ private actor Seen {
     }
 
     @Test func proposesTheVariantTheModelPrefers() async throws {
-        let edits = try await SpellingVariants.proposedEdits(in: "ذهبت الى المدرسه") { _, continuation in
+        let edits = try await SpellingVariants.proposedEdits(in: "ذهبت الى المدرسه", score: each { _, continuation in
             continuation.hasPrefix("المدرسة") ? -1 : -5
-        }
+        })
         #expect(edits.map(\.edit.replacement) == ["ألى", "المدرسة"])
         #expect(edits.map(\.margin) == [0, 4])
     }
@@ -521,5 +536,14 @@ private actor Seen {
             .insert("the", caretUTF16: 3),
             .moveCaret(by: 17, toUTF16: 21),
         ])
+    }
+}
+
+/// Scores texts one at a time.
+private func each(_ logprob: @escaping @Sendable (_ before: String, _ continuation: String) async throws -> Double) -> EditVerifier.Score {
+    { before, continuations in
+        var logprobs: [Double?] = []
+        for continuation in continuations { logprobs.append(try await logprob(before, continuation)) }
+        return logprobs
     }
 }

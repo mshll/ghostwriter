@@ -113,7 +113,7 @@ final class OnboardingController {
             return true
         }
         if model.step.acceptsWithKeys {
-            let key = HotKey(event: event)
+            let key = HotKey(keyCode: event.keyCode, modifierFlags: event.modifierFlags)
             let isWord = key == preferences.acceptWordKey
             let isAll = key == preferences.acceptFullKey
             guard isReturn || isWord || isAll else { return false }

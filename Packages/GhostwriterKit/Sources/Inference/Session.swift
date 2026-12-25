@@ -14,6 +14,12 @@ enum StageProgress {
     case noRoom
 }
 
+/// The suggestion prompt while one-shot work uses sequence 0. It shares its cells, so parking copies nothing.
+private struct ParkedPrompt {
+    var tokens: [Int32]
+    var sequences: [Int32]
+}
+
 final class Session {
     static let baseSequence: Int32 = 0
     private static let generationReserve = 512
@@ -33,6 +39,8 @@ final class Session {
     private var freeSequences: [Int32]
     private let rows: UnsafeMutablePointer<Float>
     private var freeRows: [Int]
+    private var parkedPrompt: ParkedPrompt?
+    private var cachedIsOneShot = false
     private var firstTokens: [String: Int32?] = [:]
     let stagingSequence: Int32
     private var stagedTokens: [Int32] = []
@@ -69,6 +77,8 @@ final class Session {
     var promptLength: Int { cachedTokens.count }
 
     func clearCache() {
+        dropParkedPrompt()
+        cachedIsOneShot = false
         context.clearAll()
         cachedTokens = []
         hasPromptLogits = false
@@ -123,28 +133,40 @@ final class Session {
         hasPromptLogits && cachedTokens == tokens
     }
 
-    func prefill(_ tokens: [Int32], abort: AbortSignal, stats: inout GenerationStats) throws {
+    /// Decodes the prompt of a one-shot run that generates up to `reserve` tokens after it, and parks the suggestion prompt.
+    func prefill(_ tokens: [Int32], reserve: Int = generationReserve, abort: AbortSignal, stats: inout GenerationStats) throws {
         let started = ContinuousClock.now
         defer { stats.prefillMilliseconds = started.duration(to: .now).milliseconds }
+        returnToParkedPrompt(ifAsCloseTo: tokens)
+        parkPrompt(besides: tokens, reserve: reserve)
         stats.promptTokens = tokens.count
         stats.reusedTokens = min(commonPrefixLength(cachedTokens, tokens), tokens.count - 1)
         if isPrefilled(tokens) { stats.reusedTokens = tokens.count }
-        while try !prefillChunk(tokens, abort: abort) {}
+        while try !decodeChunk(tokens, abort: abort) {}
     }
 
+    /// Decodes the next chunk of a suggestion prompt; true once all of it is cached.
     func prefillChunk(_ tokens: [Int32], abort: AbortSignal) throws -> Bool {
+        returnToParkedPrompt(ifAsCloseTo: tokens)
+        dropParkedPrompt()
+        cachedIsOneShot = false
+        return try decodeChunk(tokens, abort: abort)
+    }
+
+    private func decodeChunk(_ tokens: [Int32], abort: AbortSignal) throws -> Bool {
         adoptStaged(ifCloserTo: tokens)
         if isPrefilled(tokens) { return true }
+        var reuse = min(commonPrefixLength(cachedTokens, tokens), tokens.count - 1)
         if !stagedTokens.isEmpty,
-           tokens.count + stagedTokens.count - commonPrefixLength(stagedTokens, cachedTokens) + Self.generationReserve > context.contextSize {
+           tokens.count + stagedTokens.count - min(commonPrefixLength(stagedTokens, cachedTokens), reuse) + Self.generationReserve > context.contextSize {
             context.clearSequence(stagingSequence)
             stagedTokens = []
             hasStagedLogits = false
         }
         if abort.isCancelled || Task.isCancelled { throw CancellationError() }
-        var reuse = min(commonPrefixLength(cachedTokens, tokens), tokens.count - 1)
         if reuse < cachedTokens.count {
             if !context.removeTokens(sequence: Self.baseSequence, from: reuse) {
+                dropParkedPrompt()
                 context.clearAll()
                 reuse = 0
             }
@@ -173,6 +195,8 @@ final class Session {
     }
 
     func stageChunk(_ tokens: [Int32], limit: Int, abort: AbortSignal) throws -> StageProgress {
+        returnToParkedPrompt(ifAsCloseTo: tokens)
+        dropParkedPrompt()
         // Sequence 0 already holds it (a request needs at most its last token again), or the staging does.
         if commonPrefixLength(cachedTokens, tokens) == tokens.count || (hasStagedLogits && stagedTokens == tokens) { return .done }
         if abort.isCancelled || Task.isCancelled { throw CancellationError() }
@@ -209,6 +233,38 @@ final class Session {
         _ = stagedLogits.update(fromContentsOf: UnsafeBufferPointer(start: logits, count: vocabulary.count))
         hasStagedLogits = true
         return .done
+    }
+
+    private func parkPrompt(besides tokens: [Int32], reserve: Int) {
+        if parkedPrompt == nil, !cachedIsOneShot, !cachedTokens.isEmpty {
+            // WARNING: llama overwrites cells past the attention window that only one sequence holds, so two hold these.
+            let sequences = [allocateSequence(), allocateSequence()].compactMap(\.self)
+            for sequence in sequences { context.copySequence(Self.baseSequence, to: sequence) }
+            parkedPrompt = ParkedPrompt(tokens: cachedTokens, sequences: sequences)
+        }
+        cachedIsOneShot = true
+        guard let parkedPrompt else { return }
+        let used = parkedPrompt.tokens.count + stagedTokens.count - commonPrefixLength(stagedTokens, parkedPrompt.tokens)
+            + tokens.count - commonPrefixLength(tokens, parkedPrompt.tokens)
+        if used + max(reserve, Self.generationReserve) > context.contextSize { dropParkedPrompt() }
+    }
+
+    /// Puts a copy of the parked prompt back into sequence 0 when that holds no more of `tokens`.
+    private func returnToParkedPrompt(ifAsCloseTo tokens: [Int32]) {
+        guard let parkedPrompt, !isPrefilled(tokens),
+              commonPrefixLength(parkedPrompt.tokens, tokens) >= commonPrefixLength(cachedTokens, tokens),
+              let source = parkedPrompt.sequences.first else { return }
+        context.clearSequence(Self.baseSequence)
+        context.copySequence(source, to: Self.baseSequence)
+        cachedTokens = parkedPrompt.tokens
+        cachedIsOneShot = false
+        hasPromptLogits = false
+        rootVersion += 1
+    }
+
+    private func dropParkedPrompt() {
+        parkedPrompt?.sequences.forEach(releaseSequence)
+        parkedPrompt = nil
     }
 
     private func adoptStaged(ifCloserTo tokens: [Int32]) {
