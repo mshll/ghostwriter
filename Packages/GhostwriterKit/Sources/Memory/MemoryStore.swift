@@ -19,6 +19,7 @@ public final class MemoryStore: Sendable {
         var followersGeneration = 0
         var followers: [FollowersKey: [String: [String: Double]]] = [:]
         var sessionWords: [String: [String?]] = [:]
+        var savedSinceRefresh = false
         /// The app of each erase, nil for all apps.
         var erasures: [String?] = []
 
@@ -112,6 +113,7 @@ public final class MemoryStore: Sendable {
             Self.log.info("Skipped saving writing that was erased")
             return
         }
+        state.withLock { $0.savedSinceRefresh = true }
         defer { if refreshesFollowers { refreshFollowers() } }
         let now = Date.now
         let purgeDue = state.withLock { now.timeIntervalSince($0.lastPurge) >= retention.interval }
@@ -159,6 +161,7 @@ public final class MemoryStore: Sendable {
             return added
         }
         guard !added.isEmpty else { return 0 }
+        state.withLock { $0.savedSinceRefresh = true }
         defer { refreshFollowers() }
         try purge(now: now)
         return try writer.read { db in

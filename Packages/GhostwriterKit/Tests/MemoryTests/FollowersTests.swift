@@ -112,6 +112,15 @@ import Testing
         #expect(try store.followers(language: nil, limit: 3)["call"] == ["me": 1])
     }
 
+    @Test func aRefreshWithNothingSavedKeepsTheTables() throws {
+        let store = try MemoryStore.inMemory()
+        try store.upsertSession(session("a", "see you soon. see you soon."))
+        let table = try store.followers(language: nil, limit: 3)
+        try store.writer.write { try $0.execute(sql: "UPDATE writing_sessions SET text = 'call me back. call me back.'") }
+        store.refreshFollowers()
+        #expect(try store.followers(language: nil, limit: 3) == table)
+    }
+
     @Test func eraseDropsTheTablesAndABuildThatStartedBeforeIt() throws {
         let store = try MemoryStore.inMemory()
         let key = FollowersKey(language: nil, limit: 3)
@@ -129,6 +138,7 @@ import Testing
         let store = try MemoryStore.inMemory()
         try store.upsertSession(session("a", "see you soon. see you soon."))
         #expect(try store.followers(language: nil, limit: 3).isEmpty == false)
+        try store.upsertSession(session("b", "call me back. call me back."), refreshesFollowers: false)
         try store.writer.write { try $0.execute(sql: "ALTER TABLE writing_sessions RENAME TO moved") }
         store.refreshFollowers()
         #expect(store.state.withLock { $0.followers.isEmpty && $0.sessionWords.isEmpty })
