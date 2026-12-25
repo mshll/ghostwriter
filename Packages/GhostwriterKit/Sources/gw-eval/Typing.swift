@@ -207,7 +207,7 @@ struct LlamaSuggester: Suggester {
     }
 
     func prewarm(for row: Row, before: String) async throws {
-        await harness.engine.prewarm(prompt: try harness.request(for: row, before: before).prompt)
+        _ = await harness.engine.stage(prompt: try harness.request(for: row, before: before).prompt)
     }
 
     func suggest(for row: Row, before: String) async throws -> [Candidate] {

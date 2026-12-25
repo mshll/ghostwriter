@@ -147,10 +147,10 @@ import Testing
     @Test func echoGuardCatchesCopiedSpans() throws {
         let source = "Hi Dana, thanks for sending the revised budget for the spring launch over so quickly."
         let grams = TextRules.wordGrams(TextRules.words(source), length: TextRules.echoWords)
-        #expect(TextRules.echoes(" thanks for sending the revised budget for the spring", source: source, sourceGrams: grams))
-        #expect(TextRules.echoes(" we can meet, we can talk, we can meet, we can talk, we can meet", source: "", sourceGrams: []))
-        #expect(TextRules.echoes(" the revised budget for the spring launch over so", source: source, sourceGrams: []))
-        #expect(!TextRules.echoes(" I will review it tomorrow morning and reply", source: source, sourceGrams: grams))
+        #expect(TextRules.echoStart(" thanks for sending the revised budget for the spring", source: source, sourceGrams: grams) != nil)
+        #expect(TextRules.echoStart(" we can meet, we can talk, we can meet, we can talk, we can meet", source: "", sourceGrams: []) != nil)
+        #expect(TextRules.echoStart(" the revised budget for the spring launch over so", source: source, sourceGrams: []) != nil)
+        #expect(TextRules.echoStart(" I will review it tomorrow morning and reply", source: source, sourceGrams: grams) == nil)
 
         let draft = " Sounds good. Hi Dana, thanks for sending the revised budget for the spring"
         let start = try #require(TextRules.echoStart(draft, source: source, sourceGrams: grams))

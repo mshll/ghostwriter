@@ -296,11 +296,7 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    public func appStats(days: Int) throws -> [AppStat] {
-        try appStats(days: days, now: .now)
-    }
-
-    func appStats(days: Int, now: Date) throws -> [AppStat] {
+    public func appStats(days: Int, now: Date = .now) throws -> [AppStat] {
         guard let first = firstDayKey(days: days, now: now) else { return [] }
         let (accepted, counted) = try writer.read { db in
             (
@@ -340,11 +336,7 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    public func kindStats(days: Int) throws -> [KindStat] {
-        try kindStats(days: days, now: .now)
-    }
-
-    func kindStats(days: Int, now: Date) throws -> [KindStat] {
+    public func kindStats(days: Int, now: Date = .now) throws -> [KindStat] {
         guard let first = firstDayKey(days: days, now: now) else { return [] }
         let rows = try writer.read { db in
             try Row.fetchAll(
@@ -372,11 +364,7 @@ public final class MemoryStore: Sendable {
         return dayKey(first)
     }
 
-    public func dailyStats(days: Int) throws -> [DailyStat] {
-        try dailyStats(days: days, now: .now)
-    }
-
-    func dailyStats(days: Int, now: Date) throws -> [DailyStat] {
+    public func dailyStats(days: Int, now: Date = .now) throws -> [DailyStat] {
         guard days > 0 else { return [] }
         let today = calendar.startOfDay(for: now)
         let dates = (0..<days).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
