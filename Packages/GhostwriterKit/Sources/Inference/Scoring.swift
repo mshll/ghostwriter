@@ -5,8 +5,6 @@ public struct ContinuationScore: Sendable, Hashable {
     /// Characters of the scored text: the continuation plus any prompt characters sharing its first token.
     public var characters: Int
     public var tokens: Int
-
-    public var bitsPerCharacter: Double { characters > 0 ? -logprob / log(2) / Double(characters) : 0 }
 }
 
 extension Session {

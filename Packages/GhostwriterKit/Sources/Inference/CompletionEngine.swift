@@ -205,10 +205,6 @@ public actor CompletionEngine {
 
     // MARK: One-shot requests
 
-    public nonisolated func prewarm(prompt: String) async {
-        _ = await stage(prompt: prompt)
-    }
-
     public nonisolated func stage(prompt: String) async -> Bool {
         await withCheckedContinuation { continuation in
             let replaced = stageBox.withLock { slot in
