@@ -78,6 +78,9 @@ final class SelectionActionsController: NSObject, NSWindowDelegate {
         presentedText = selectedText
         if takesFocus {
             panel.makeKeyAndOrderFront(nil)
+            // macOS unloads the model soon after its last use, and loading it takes over a second. A panel that opened
+            // by itself is often ignored, so it does not load the model.
+            assistant.prewarm()
         } else {
             panel.orderFrontRegardless()
         }
