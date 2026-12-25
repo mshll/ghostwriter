@@ -1263,7 +1263,7 @@ final class CompletionCoordinator {
     private func passTab() {
         guard let pid = field?.app.pid else { return }
         hideSuggestion()
-        TextInserter.postTab(to: pid)
+        TextInserter.post(.tab, to: pid)
     }
 
     private func insert(_ insertion: (text: String, replacing: Int), into snapshot: FieldSnapshot, kind: AcceptanceEvent.Kind) {
