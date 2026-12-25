@@ -82,8 +82,11 @@ public final class MemoryStore: Sendable {
         state.withLock { $0.wasErased(bundleID, since: count) }
     }
 
-    /// Skips `session` when its app's writing was erased after `erasureCount` was `count`.
-    public func upsertSession(_ session: WritingSession, unlessErasedSince count: Int? = nil) throws {
+    /// Skips `session` when its app's writing was erased after `erasureCount` was `count`. With `refreshesFollowers`
+    /// off, the caller calls `refreshFollowers` after it, so the next save does not wait for that.
+    public func upsertSession(
+        _ session: WritingSession, unlessErasedSince count: Int? = nil, refreshesFollowers: Bool = true
+    ) throws {
         let saved = try writer.write { db in
             if let count, state.withLock({ $0.wasErased(session.bundleID, since: count) }) { return false }
             try db.execute(
@@ -107,7 +110,7 @@ public final class MemoryStore: Sendable {
             Self.log.info("Skipped saving writing that was erased")
             return
         }
-        defer { refreshFollowers() }
+        defer { if refreshesFollowers { refreshFollowers() } }
         let now = Date.now
         let purgeDue = state.withLock { now.timeIntervalSince($0.lastPurge) >= retention.interval }
         if purgeDue { try purge(now: now) }

@@ -29,7 +29,7 @@ extension MemoryStore {
         }
     }
 
-    func refreshFollowers() {
+    public func refreshFollowers() {
         followersBuilding.withLock { _ in
             let keys = state.withLock { Array($0.followers.keys) }
             guard !keys.isEmpty else { return }

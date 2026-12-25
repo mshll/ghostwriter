@@ -100,6 +100,18 @@ import Testing
         #expect(served == table)
     }
 
+    @Test func aSaveWithoutARefreshDoesNotWaitForARebuild() throws {
+        let store = try MemoryStore.inMemory()
+        try store.upsertSession(session("a", "see you soon. see you soon."))
+        let table = try store.followers(language: nil, limit: 3)
+        try store.followersBuilding.withLock { _ in
+            try store.upsertSession(session("b", "call me back. call me back."), refreshesFollowers: false)
+        }
+        #expect(try store.followers(language: nil, limit: 3) == table)
+        store.refreshFollowers()
+        #expect(try store.followers(language: nil, limit: 3)["call"] == ["me": 1])
+    }
+
     @Test func eraseDropsTheTablesAndABuildThatStartedBeforeIt() throws {
         let store = try MemoryStore.inMemory()
         let key = FollowersKey(language: nil, limit: 3)
