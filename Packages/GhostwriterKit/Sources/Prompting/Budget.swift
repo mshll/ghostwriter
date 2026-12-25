@@ -69,19 +69,40 @@ struct SectionFitter {
     }
 
     /// Keeps the end of `text` in `budget` tokens, then keeps the same start while the text grows by up to `slack`
-    /// tokens: the prompt start changes once per `slack` tokens typed, not once per sentence.
-    func fitEnd(_ text: Substring, budget: Int, slack: Int, anchor: String?) -> (text: String, anchor: String?) {
-        guard budget > 0, !text.isEmpty else { return ("", nil) }
-        let (window, clipped) = window(text, budget: budget + slack, keep: .end)
-        if !clipped, counter.countTokens(String(window)) <= budget { return (String(window), nil) }
-        if let anchor, let kept = Self.kept(window, from: anchor), counter.countTokens(kept) <= budget + slack {
-            return (kept, anchor)
+    /// tokens: the prompt start changes once per `slack` tokens typed, not once per sentence. Past that the cut is
+    /// outdated, and a held start still stays for `grace` more tokens, so a new cut can be decoded beforehand.
+    func fitEnd(_ text: Substring, budget: Int, slack: Int, grace: Int, held: PromptPins.Start?) -> EndCut {
+        guard budget > 0, !text.isEmpty else { return EndCut() }
+        let (window, clipped) = window(text, budget: budget + slack + grace, keep: .end)
+        if !clipped {
+            let tokens = counter.countTokens(String(window))
+            if tokens <= budget || (held == .whole && tokens <= budget + grace) {
+                return EndCut(text: String(window), isOutdated: tokens > budget)
+            }
+        }
+        if case .anchor(let anchor) = held, let kept = Self.kept(window, from: anchor) {
+            let tokens = counter.countTokens(kept)
+            if tokens <= budget + slack + grace {
+                return EndCut(text: kept, start: .anchor(anchor), isOutdated: tokens > budget + slack)
+            }
         }
         let kept = fit(text, budget: budget, keep: .end)
-        return (kept, kept.isEmpty ? nil : String(kept.prefix(Self.anchorLength)))
+        return EndCut(text: kept, start: kept.isEmpty ? .whole : .anchor(Self.anchor(of: kept, in: window)))
     }
 
     static let anchorLength = 64
+
+    /// How many characters from the end `fitEnd` looks at. One more than it keeps, so longer text still counts as cut.
+    static func reach(budget: Int, slack: Int, grace: Int) -> Int {
+        max(0, budget + max(0, slack) + max(0, grace)) * maxCharactersPerToken + 1
+    }
+
+    /// The first characters of `kept`, enough of them that they do not also occur earlier in `window`.
+    private static func anchor(of kept: String, in window: Substring) -> String {
+        var length = anchorLength
+        while length < kept.count, Self.kept(window, from: String(kept.prefix(length)))?.count != kept.count { length *= 2 }
+        return String(kept.prefix(length))
+    }
 
     private static func kept(_ window: Substring, from anchor: String) -> String? {
         let marked = anchor.hasPrefix(marker)
@@ -105,6 +126,12 @@ struct SectionFitter {
         }
         return (text, false)
     }
+}
+
+struct EndCut {
+    var text = ""
+    var start = PromptPins.Start.whole
+    var isOutdated = false
 }
 
 private struct Cut {

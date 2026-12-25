@@ -45,6 +45,7 @@ struct ToyLanguage {
     let bos: Int32 = 0
     let eos: Int32 = 1
     private let ids: [String: Int32]
+    private let idsByFirstByte: [UInt8: [Int]]
 
     init() {
         var pieces: [String] = ["<s>", "</s>", ".", "\n"]
@@ -57,6 +58,7 @@ struct ToyLanguage {
         pieces.append(Self.half)
         self.pieces = pieces.map { $0 == Self.half ? [0xE6, 0x9D] : Array($0.utf8) }
         ids = Dictionary(uniqueKeysWithValues: pieces.enumerated().map { ($1, Int32($0)) })
+        idsByFirstByte = Dictionary(grouping: self.pieces.indices.dropFirst(2)) { [pieces = self.pieces] in pieces[$0][0] }
     }
 
     func vocabulary() -> LlamaVocabulary {
@@ -71,8 +73,8 @@ struct ToyLanguage {
         var index = 0
         while index < bytes.count {
             var best: (Int32, Int)?
-            for (id, piece) in pieces.enumerated() where id > 1 && !piece.isEmpty && piece.count > (best?.1 ?? 0) {
-                if bytes[index...].starts(with: piece) { best = (Int32(id), piece.count) }
+            for id in idsByFirstByte[bytes[index]] ?? [] where pieces[id].count > (best?.1 ?? 0) {
+                if bytes[index...].starts(with: pieces[id]) { best = (Int32(id), pieces[id].count) }
             }
             guard let best else { break }
             tokens.append(best.0)
@@ -97,7 +99,12 @@ struct ToyLanguage {
 final class FakeContext: DecodeContext, @unchecked Sendable {
     let language: ToyLanguage
     let batchCapacity = 512
-    let contextSize = 4096
+    let contextSize: Int
+    /// Nil unless the test asks for it: following every cell makes long prompts slow in debug builds.
+    private var cells: FakeCells?
+    private var slidingCells: FakeCells?
+    /// Tokens decoded while part of their attention window was gone, which gives wrong logits.
+    private(set) var decodesWithGaps = 0
     private(set) var sequences: [Int32: [Int32]] = [:]
     private(set) var decodeCalls = 0
     private(set) var decodedTokens = 0
@@ -106,16 +113,25 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
     private var rowCount = 0
     private var outputRows: [Int: Int] = [:]
 
-    init(language: ToyLanguage) {
+    init(language: ToyLanguage, contextSize: Int = 4096, tracksCells: Bool = false) {
         self.language = language
+        self.contextSize = contextSize
+        if tracksCells {
+            cells = FakeCells(count: contextSize, window: .max)
+            slidingCells = FakeCells(count: contextSize)
+        }
         rows = .allocate(capacity: language.pieces.count * batchCapacity)
     }
 
     deinit { rows.deallocate() }
 
+    var usedCells: Int? { cells?.used }
+
     var busySequences: Int { sequences.filter { $0.key != 0 && !$0.value.isEmpty }.count }
 
     func decode(_ entries: [DecodeEntry]) throws {
+        guard cells?.place(entries) != false, slidingCells?.place(entries) != false else { throw InferenceError.decodeFailed(1) }
+        decodesWithGaps += slidingCells?.gaps(in: entries) ?? 0
         decodeCalls += 1
         decodedTokens += entries.count
         decodeSizes.append(entries.count)
@@ -142,16 +158,22 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
 
     func removeTokens(sequence: Int32, from position: Int) -> Bool {
         sequences[sequence] = Array((sequences[sequence] ?? []).prefix(position))
+        cells?.remove(sequence, from: position)
+        slidingCells?.remove(sequence, from: position)
         return true
     }
 
     func clearSequence(_ sequence: Int32) {
         sequences[sequence] = nil
+        cells?.remove(sequence, from: 0)
+        slidingCells?.remove(sequence, from: 0)
     }
 
     func copySequence(_ source: Int32, to destination: Int32) {
         precondition((sequences[destination] ?? []).isEmpty, "copy into busy sequence \(destination)")
         sequences[destination] = sequences[source] ?? []
+        cells?.copy(source, to: destination)
+        slidingCells?.copy(source, to: destination)
     }
 
     func maxPosition(sequence: Int32) -> Int {
@@ -160,6 +182,96 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
 
     func clearAll() {
         sequences = [:]
+        if cells != nil {
+            cells = FakeCells(count: contextSize, window: .max)
+            slidingCells = FakeCells(count: contextSize)
+        }
+    }
+}
+
+/// llama's unified cache: copies share cells. In sliding-window layers, a cell that one sequence holds and the window
+/// has passed is free to overwrite (find_slot and apply_ubatch in llama-kv-cache.cpp).
+struct FakeCells {
+    private let window: Int
+    private var positions: [Int]
+    /// One bit per sequence that holds the cell.
+    private var owners: [UInt64]
+    private var head = 0
+    /// The end of the cells ever used, so that the work does not grow with the context size.
+    private var end = 0
+
+    init(count: Int, window: Int = 16) {
+        self.window = window
+        positions = Array(repeating: 0, count: count)
+        owners = Array(repeating: 0, count: count)
+    }
+
+    var used: Int { owners[..<end].count { $0 != 0 } }
+
+    mutating func place(_ entries: [DecodeEntry]) -> Bool {
+        if head > used + 2 * entries.count { head = 0 }
+        var ends = Array(repeating: 0, count: 64)
+        for index in 0..<(window == .max ? 0 : end) {
+            var rest = owners[index]
+            while rest != 0 {
+                let owner = rest.trailingZeroBitCount
+                ends[owner] = max(ends[owner], positions[index] + 1)
+                rest &= rest - 1
+            }
+        }
+        var slots: [Int] = []
+        var purged: [Int: Int] = [:]
+        for offset in owners.indices {
+            if slots.count == entries.count { break }
+            let index = (head + offset) % owners.count
+            guard owners[index] != 0 else {
+                slots.append(index)
+                continue
+            }
+            guard window != .max else { continue }
+            let owner = owners[index].trailingZeroBitCount
+            guard owners[index].nonzeroBitCount == 1, ends[owner] - positions[index] >= window else { continue }
+            slots.append(index)
+            purged[owner] = max(purged[owner] ?? 0, positions[index])
+        }
+        guard slots.count == entries.count, let last = slots.last else { return false }
+        for (owner, position) in purged {
+            for index in 0..<end where positions[index] <= position { owners[index] &= ~(1 << UInt64(owner)) }
+        }
+        for (slot, entry) in zip(slots, entries) {
+            positions[slot] = entry.position
+            owners[slot] = 1 << UInt64(entry.sequence)
+        }
+        head = last + 1
+        end = max(end, (slots.max() ?? 0) + 1)
+        return true
+    }
+
+    /// How many of `entries` lack a cell of their window.
+    func gaps(in entries: [DecodeEntry]) -> Int {
+        var held: [Int32: Set<Int>] = [:]
+        for entry in entries { held[entry.sequence] = [] }
+        let first = (entries.map(\.position).min() ?? 0) - window
+        for index in 0..<end where positions[index] > first {
+            for sequence in held.keys where owners[index] & (1 << UInt64(sequence)) != 0 {
+                held[sequence]?.insert(positions[index])
+            }
+        }
+        return entries.count { entry in
+            !(max(0, entry.position - window + 1)...entry.position).allSatisfy { held[entry.sequence]?.contains($0) == true }
+        }
+    }
+
+    mutating func remove(_ sequence: Int32, from position: Int) {
+        let owner: UInt64 = 1 << UInt64(sequence)
+        for index in 0..<end where owners[index] & owner != 0 && positions[index] >= position {
+            owners[index] &= ~owner
+            if owners[index] == 0 { head = min(head, index) }
+        }
+    }
+
+    mutating func copy(_ source: Int32, to destination: Int32) {
+        for index in 0..<end where owners[index] & (1 << UInt64(source)) != 0 { owners[index] |= 1 << UInt64(destination) }
     }
 }
 
@@ -167,9 +279,9 @@ struct ToyEngine {
     let engine: CompletionEngine
     let context: FakeContext
 
-    static func make(stepping: CompletionEngine.Stepping = .manual, sequences: Int = CompletionEngine.sequenceCount) async -> ToyEngine {
+    static func make(stepping: CompletionEngine.Stepping = .manual, sequences: Int = CompletionEngine.sequenceCount, tracksCells: Bool = false) async -> ToyEngine {
         let language = ToyLanguage()
-        let context = FakeContext(language: language)
+        let context = FakeContext(language: language, tracksCells: tracksCells)
         let toy = ToyEngine(engine: CompletionEngine(stepping: stepping), context: context)
         await toy.engine.attach(Session(
             vocabulary: language.vocabulary(), context: context, maxBeams: CompletionEngine.maxBeams,

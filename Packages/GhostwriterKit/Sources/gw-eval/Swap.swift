@@ -57,12 +57,7 @@ func simulateSwap(_ options: Options, set: URL, mode: SwapMode) async throws {
     let builds = results.flatMap(\.buildMilliseconds)
     print("request building p50 \(format(Metrics.percentile(builds, 0.5), 2)) ms, p95 \(format(Metrics.percentile(builds, 0.95), 2)) ms over \(builds.count) keystrokes")
     print("new prompt ready during the row in \(swaps.count) of \(results.count) rows: p50 \(format(Metrics.percentile(swaps, 0.5), 0)) ms, p95 \(format(Metrics.percentile(swaps, 0.95), 0)) ms after the text landed")
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(results).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(results, to: options.json)
 }
 
 private struct SwapRow {
@@ -81,7 +76,7 @@ private struct SwapRow {
 
     func run() async throws -> SwapResult {
         let engine = harness.engine
-        let target = Array(folded(row.truth ?? ""))
+        let target = Array(ShownSuggestion.normalized(row.truth ?? ""))
         let screen = row.screen ?? ""
         func request(typed: Int, new: Bool) throws -> CompletionRequest {
             try harness.request(for: row, before: row.before + String(target[..<typed]), screenText: new ? screen : "")

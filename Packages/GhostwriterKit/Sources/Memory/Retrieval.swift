@@ -47,7 +47,7 @@ extension MemoryStore {
     }
 
     private func matches(for terms: SearchTerms, language: String?, excludingKey: String?, limit: Int) throws -> [Hit] {
-        try writer.read { db in
+        try readWriting { db, hidden in
             try Row.fetchAll(
                 db,
                 sql: """
@@ -58,6 +58,7 @@ extension MemoryStore {
                       AND length(s.text) >= :minimumLength
                       AND (:excludedKey IS NULL OR s.key <> :excludedKey)
                       AND (:language IS NULL OR s.language = :language)
+                      AND s.id NOT IN (\(hidden))
                     ORDER BY rank
                     LIMIT :limit
                     """,
@@ -72,7 +73,7 @@ extension MemoryStore {
     }
 
     private func recent(bundleID: String, language: String?, excludingKey: String?, limit: Int) throws -> [Hit] {
-        try writer.read { db in
+        try readWriting { db, hidden in
             try Row.fetchAll(
                 db,
                 sql: """
@@ -80,6 +81,7 @@ extension MemoryStore {
                     WHERE length(text) >= :minimumLength
                       AND (:excludedKey IS NULL OR key <> :excludedKey)
                       AND (:language IS NULL OR language = :language)
+                      AND id NOT IN (\(hidden))
                     ORDER BY bundleID = :bundleID DESC, updatedAt DESC
                     LIMIT :limit
                     """,

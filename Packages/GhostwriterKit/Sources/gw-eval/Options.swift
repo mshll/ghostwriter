@@ -69,7 +69,7 @@ struct Options {
                        [--length-penalty X] [--floor X] [--confidence X] [--midline-confidence X] [--early-stop X] [--unsure-chance P] [--stop-lookahead X] [--narrow-after N] [--narrow-stop P]
                        [--midline-bonus X] [--midline-margin X] [--no-echo-guard]
                        [--midline-beams N (0: as --beams)]
-                       [--limit N] [--no-warm] [--no-after-section] [--no-screen] [--reverse-screen] [--screen-tokens N] [--total-tokens N] [--before-slack N] [--prompt standard|bare|no-preamble|no-environment] [--no-stop-strings] [--mode inline|draft] [--verbose] [--json out.json]
+                       [--limit N] [--no-warm] [--no-after-section] [--no-screen] [--reverse-screen] [--screen-tokens N] [--total-tokens N] [--before-slack N] [--before-grace N] [--lines-grace <seconds>] [--prompt standard|bare|no-preamble|no-environment] [--no-stop-strings] [--mode inline|draft] [--verbose] [--json out.json]
                        [--first-shown]   (score the first suggestion streamed, not the final one)
                        [--history <jsonl>]   (writing history from eval/scripts/build_history_set.py: examples and word bias as in the app)
                        [--progressive]   (with --history: earlier sessions of the set join the history as the replay reaches later ones)
@@ -151,6 +151,8 @@ struct Options {
             case "--screen-tokens": options.budgets.screen = try number(flag)
             case "--total-tokens": options.budgets.total = try number(flag)
             case "--before-slack": options.budgets.beforeSlack = try number(flag)
+            case "--before-grace": options.budgets.beforeGrace = try number(flag)
+            case "--lines-grace": options.budgets.linesGrace = try number(flag)
             case "--prompt":
                 let name = try value(flag)
                 guard let variant = PromptVariant(rawValue: name) else { throw UsageError("unknown prompt variant \(name)") }

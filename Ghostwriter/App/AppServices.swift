@@ -21,6 +21,7 @@ final class AppServices {
     let cotypist: CotypistImporter
     let updaterController: SPUStandardUpdaterController
     private let updateReminder: UpdateReminder
+    @ObservationIgnored var onWritingErased: (() -> Void)?
 
     init(preferences: Preferences, appState: AppState) {
         let memory = Self.openMemory(appState: appState)
@@ -33,15 +34,18 @@ final class AppServices {
         cotypist = CotypistImporter(preferences: preferences, memory: memory, appRules: appRules)
         updateReminder = UpdateReminder(appState: appState)
         updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: updateReminder)
-        if !WritingAssistant.isAvailable {
-            appState.foundationModelsUnavailableReason = WritingAssistant.unavailableReason ?? "Apple Intelligence is not available on this Mac."
-        }
+        appState.foundationModelsUnavailableReason = WritingAssistant.unavailableReason
         #if DEBUG
         // Runtime tests of the paths without Apple's model: launch with `--args -debugAppleIntelligenceOff YES`.
         if UserDefaults.standard.bool(forKey: "debugAppleIntelligenceOff") {
             appState.foundationModelsUnavailableReason = "Apple Intelligence is off (debug launch argument)."
         }
         #endif
+    }
+
+    func eraseWriting(bundleID: String?) throws {
+        defer { onWritingErased?() }
+        try memory?.eraseWriting(bundleID: bundleID)
     }
 
     func statisticsDidChange(in appState: AppState) {
@@ -61,7 +65,9 @@ final class AppServices {
     private static func openMemory(appState: AppState) -> MemoryStore? {
         do {
             try FileManager.default.createDirectory(at: AppPaths.support, withIntermediateDirectories: true)
-            return try MemoryStore(url: AppPaths.database, keys: KeychainKeyStore(service: AppPaths.bundleID, account: "database"))
+            let memory = try MemoryStore(url: AppPaths.database, keys: KeychainKeyStore(service: AppPaths.bundleID, account: "database"))
+            memory.purgeInBackground()
+            return memory
         } catch {
             log.error("Opening the database failed: \(error.localizedDescription, privacy: .public)")
             appState.databaseError = error.localizedDescription

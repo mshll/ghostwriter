@@ -1,9 +1,9 @@
 import Foundation
 import GRDB
 import GWCore
-import Memory
 import Testing
 @testable import CotypistImport
+@testable import Memory
 
 private let longText = "Thanks for sending the draft over. I read it twice and the structure works; the second section needs tighter wording."
 
@@ -74,7 +74,6 @@ private func insertOverride(_ db: Database, id: String, _ json: String) throws {
         #expect(session.domain == "mail.example.com")
         #expect(session.fieldLabel == "Write a reply")
         #expect(session.text == longText)
-        #expect(session.language == "en")
         #expect(session.updatedAt == Date(timeIntervalSince1970: 1_791_733_312.734))
     }
 
@@ -123,5 +122,55 @@ private func insertOverride(_ db: Database, id: String, _ json: String) throws {
             try insertOverride(db, id: "app:com.apple.Notes", #"{"smartQuotesDisabled":true,"customInstructions":""}"#)
         }
         #expect(try CotypistDatabase.read(plain: plain).rules.isEmpty)
+    }
+}
+
+@Suite struct CotypistStoreTests {
+    let day: TimeInterval = 24 * 3_600
+
+    func store() throws -> (MemoryStore, DatabaseQueue) {
+        let queue = try DatabaseQueue()
+        return (try MemoryStore(writer: queue, retention: MemoryStore.Retention(maxSessions: 4)), queue)
+    }
+
+    func session(_ key: String, _ text: String = longText, age: TimeInterval) -> WritingSession {
+        WritingSession(key: key, bundleID: "com.apple.mail", text: text, updatedAt: .now.addingTimeInterval(-age))
+    }
+
+    func stored(_ queue: DatabaseQueue) throws -> [String: String?] {
+        try queue.read { db in
+            try Dictionary(uniqueKeysWithValues: Row.fetchAll(db, sql: "SELECT key, language FROM writing_sessions").map {
+                ($0["key"], $0["language"])
+            })
+        }
+    }
+
+    @Test func storesTheNewestTextsWithTheirLanguages() throws {
+        let (memory, queue) = try store()
+        let german = "Vielen Dank für die schnelle Antwort. Ich habe den Entwurf gelesen und schicke dir morgen meine Anmerkungen dazu."
+        let numbers = String(repeating: "2026 4711 0815 ", count: 10)
+        let sessions = [
+            session("expired", age: 91 * day), session("over", age: 9 * day), session("german", german, age: 4 * day),
+            session("english", age: 3 * day), session("numbers", numbers, age: 2 * day), session("newest", age: day),
+        ]
+        #expect(try Cotypist.store(sessions, in: memory) == 4)
+        #expect(try stored(queue) == ["german": "de", "english": "en", "numbers": nil, "newest": "en"])
+        #expect(try Cotypist.store(sessions, in: memory) == 0)
+    }
+
+    @Test func textsLeftOutByTheCallerTakeNoRoom() throws {
+        let plain = try plainDatabase { db in
+            for index in 1...9 {
+                try insertInput(
+                    db, id: "\(index)", app: index > 4 ? "com.apple.Terminal" : "com.apple.mail", before: longText,
+                    updatedAt: (Date.now.addingTimeInterval(Double(index - 10) * day)).databaseValue.storage.value as? String ?? ""
+                )
+            }
+        }
+        let (memory, queue) = try store()
+        let sessions = try CotypistDatabase.read(plain: plain).sessions
+        #expect(sessions.count == 9)
+        #expect(try Cotypist.store(sessions.filter { $0.bundleID == "com.apple.mail" }, in: memory) == 4)
+        #expect(try stored(queue).keys.sorted() == ["cotypist:1", "cotypist:2", "cotypist:3", "cotypist:4"])
     }
 }

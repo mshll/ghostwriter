@@ -65,9 +65,10 @@ let englishParagraph = """
             clipboard: "Copied text", screenText: "Screen text", textBefore: englishParagraph
         )
         let plain = makeBuilder().build(context)
-        context.keepsDate = true
+        context.pins = PromptPins(start: .whole, lines: [], hasDate: true)
+        context.renewsPins = true
         let dated = makeBuilder().build(context)
-        #expect(!plain.includesDate && dated.includesDate)
+        #expect(plain.pins?.hasDate == false && dated.pins?.hasDate == true)
         let screenEnd = try #require(plain.text.range(of: "Screen text")?.upperBound)
         #expect(dated.text.hasPrefix(plain.text[..<screenEnd]))
     }
@@ -302,27 +303,35 @@ let englishParagraph = """
     let fitter = SectionFitter(counter: QuarterCounter())
     let sentences = (1...40).map { "Sentence number \($0) is here. " }.joined()
 
-    @Test func textThatFitsIsKeptWholeWithoutAnAnchor() {
-        let cut = fitter.fitEnd("Short text."[...], budget: 10, slack: 8, anchor: nil)
+    private func fitEnd(_ text: String, budget: Int = 16, slack: Int = 8, grace: Int = 0, held: PromptPins.Start? = nil) -> EndCut {
+        fitter.fitEnd(text[...], budget: budget, slack: slack, grace: grace, held: held)
+    }
+
+    private func tokens(_ text: String) -> Int { QuarterCounter().countTokens(text) }
+
+    @Test func textThatFitsIsKeptWhole() {
+        let cut = fitEnd("Short text.")
         #expect(cut.text == "Short text.")
-        #expect(cut.anchor == nil)
+        #expect(cut.start == .whole && !cut.isOutdated)
     }
 
     @Test func firstCutIsTheBudgetCut() {
-        let cut = fitter.fitEnd(sentences[...], budget: 16, slack: 8, anchor: nil)
+        let cut = fitEnd(sentences)
         #expect(cut.text == fitter.fit(sentences[...], budget: 16, keep: .end))
-        #expect(cut.anchor.map(cut.text.hasPrefix) == true)
+        guard case .anchor(let anchor) = cut.start else { return #expect(Bool(false), "the text was not cut") }
+        #expect(cut.text.hasPrefix(anchor))
     }
 
     @Test func typingKeepsTheStartUntilTheSlackIsUsed() {
         func breaks(slack: Int) -> Int {
             var text = sentences
-            var cut = fitter.fitEnd(text[...], budget: 16, slack: slack, anchor: nil)
+            var cut = fitEnd(text, slack: slack)
             var breaks = 0
             for character in (1...40).map({ "Word \($0) typed after it. " }).joined() {
                 text.append(character)
-                let next = fitter.fitEnd(text[...], budget: 16, slack: slack, anchor: cut.anchor)
-                #expect(QuarterCounter().countTokens(next.text) <= 16 + slack)
+                let next = fitEnd(text, slack: slack, held: cut.start)
+                #expect(tokens(next.text) <= 16 + slack)
+                #expect(!next.isOutdated)
                 if !next.text.hasPrefix(cut.text) { breaks += 1 }
                 cut = next
             }
@@ -331,31 +340,170 @@ let englishParagraph = """
         #expect(breaks(slack: 16) * 4 <= breaks(slack: 0))
     }
 
+    /// The same words, longer than an anchor, come back all the time, so they do not tell where the cut is.
+    @Test(arguments: [". ", "\n", " "], [1, 2, 7]) func typingKeepsTheStartWhenTheTextRepeatsItself(separator: String, topics: Int) {
+        func phrases(_ numbers: ClosedRange<Int>) -> String {
+            numbers.map { "thank you for your message we have read it and will come back to you about topic \($0 % topics)" + separator }.joined()
+        }
+        var text = phrases(1...60)
+        var cut = fitEnd(text, budget: 350, slack: 96, grace: 64)
+        var changes = 0
+        var kept = 0
+        let typed = "now something else is written here and it goes on for a while" + separator + phrases(1...8)
+        for character in typed {
+            text.append(character)
+            let next = fitEnd(text, budget: 350, slack: 96, grace: 64, held: cut.start)
+            if !next.text.hasPrefix(cut.text) { changes += 1 }
+            kept = max(kept, tokens(next.text))
+            cut = next
+        }
+        #expect(changes <= tokens(typed) / 96)
+        #expect(kept <= 350 + 96 + 64)
+    }
+
+    @Test func aCutPastItsSlackIsOutdatedButStaysUntilItsGraceIsUsed() {
+        var text = sentences
+        let first = fitEnd(text, grace: 10)
+        var outdated = 0
+        while true {
+            text.append("x")
+            let next = fitEnd(text, grace: 10, held: first.start)
+            guard next.start == first.start else { break }
+            #expect(next.text.hasPrefix(first.text))
+            #expect(next.isOutdated == (tokens(next.text) > 24))
+            if next.isOutdated { outdated += 1 }
+        }
+        #expect(tokens(first.text + text.dropFirst(sentences.count)) == 35)
+        #expect(outdated == 40)
+    }
+
+    @Test func wholeTextStaysWholeUntilItsGraceIsUsed() {
+        let text = String(sentences.prefix(80))
+        #expect(fitEnd(text, grace: 4, held: .whole).text == text)
+        #expect(fitEnd(text, grace: 4, held: .whole).isOutdated)
+        #expect(fitEnd(text, grace: 3, held: .whole).start != .whole)
+        #expect(fitEnd(text, grace: 4).start != .whole)
+    }
+
     @Test func hardCutKeepsItsMarkerWhileTheTextGrows() {
         let text = (1...60).map(String.init).joined()
-        let first = fitter.fitEnd(text[...], budget: 10, slack: 8, anchor: nil)
-        let next = fitter.fitEnd((text + "abc")[...], budget: 10, slack: 8, anchor: first.anchor)
+        let first = fitEnd(text, budget: 10)
+        let next = fitEnd(text + "abc", budget: 10, held: first.start)
         #expect(first.text.hasPrefix(SectionFitter.marker))
         #expect(next.text == first.text + "abc")
-        #expect(next.anchor == first.anchor)
+        #expect(next.start == first.start)
     }
 
     @Test func missingAnchorCutsAgain() {
-        let cut = fitter.fitEnd(sentences[...], budget: 16, slack: 8, anchor: "Text that is not in the field.")
+        let cut = fitEnd(sentences, grace: 10, held: .anchor("Text that is not in the field."))
         #expect(cut.text == fitter.fit(sentences[...], budget: 16, keep: .end))
+        #expect(!cut.isOutdated)
     }
+}
 
-    @Test func builderReturnsTheAnchorForInlinePromptsOnly() {
+@Suite struct Pins {
+    let sentences = (1...40).map { "Sentence number \($0) is here. " }.joined()
+
+    private func makePinned(grace: Int = 10) -> PromptBuilder {
         var budgets = PromptBudgets()
         budgets.before = 16
         budgets.beforeSlack = 8
-        let builder = makeBuilder(budgets)
-        let first = builder.build(PromptContext(appName: "Notes", textBefore: sentences))
-        let next = builder.build(PromptContext(appName: "Notes", textBefore: sentences + "And", beforeAnchor: first.beforeAnchor))
-        let draft = builder.build(PromptContext(appName: "Notes", textBefore: sentences, mode: .draft, beforeAnchor: first.beforeAnchor))
-        #expect(first.beforeAnchor != nil)
-        #expect(next.text.hasPrefix(first.text))
-        #expect(draft.beforeAnchor == nil)
+        budgets.beforeGrace = grace
+        return makeBuilder(budgets)
+    }
+
+    private func outdatedCut(_ builder: PromptBuilder) -> (context: PromptContext, built: BuiltPrompt) {
+        var context = PromptContext(appName: "Notes", now: sundayAfternoon, textBefore: sentences)
+        var built = builder.build(context)
+        while !built.isOutdated {
+            context.pins = built.pins
+            context.textBefore += "more "
+            built = builder.build(context)
+        }
+        context.pins = built.pins
+        return (context, built)
+    }
+
+    @Test func draftsHaveNoPinsAndAreNeverOutdated() {
+        let builder = makePinned()
+        var (context, _) = outdatedCut(builder)
+        context.mode = .draft
+        let draft = builder.build(context)
+        #expect(draft.pins == nil && !draft.isOutdated)
+    }
+
+    @Test func aRenewedPromptIsThePrefixOfTheNextOneTypedWithItsPins() {
+        let builder = makePinned()
+        var (context, held) = outdatedCut(builder)
+        context.renewsPins = true
+        let renewed = builder.build(context)
+        #expect(!renewed.isOutdated && renewed.text != held.text)
+
+        context.renewsPins = false
+        context.textBefore += "typed meanwhile "
+        #expect(builder.build(context).text.hasPrefix(held.text))
+        context.pins = renewed.pins
+        let next = builder.build(context)
+        #expect(next.text == renewed.text + "typed meanwhile ")
+        #expect(!next.isOutdated)
+    }
+
+    @Test func deletingBackPastARenewedStartCutsAgain() {
+        let builder = makePinned()
+        var (context, _) = outdatedCut(builder)
+        context.renewsPins = true
+        context.pins = builder.build(context).pins
+        context.renewsPins = false
+        context.textBefore = String(sentences.prefix(300))
+        let built = builder.build(context)
+        context.pins = nil
+        #expect(built == builder.build(context))
+    }
+
+    @Test func aNewDateLineWaitsForItsGraceAndThenAppears() throws {
+        let builder = makeBuilder()
+        var context = PromptContext(appName: "Notes", now: sundayAfternoon, textBefore: englishParagraph + " ")
+        let plain = builder.build(context)
+        context.pins = plain.pins
+        context.textBefore += "See you tomorrow "
+        let held = builder.build(context)
+        #expect(held.isOutdated && held.text == plain.text + "See you tomorrow ")
+
+        let heldPins = try #require(held.pins)
+        context.pins = heldPins
+        context.now += builder.budgets.linesGrace - 1
+        #expect(builder.build(context).isOutdated)
+        context.now += 1
+        let forced = builder.build(context)
+        #expect(!forced.isOutdated && forced.text.contains("It is Sunday"))
+        #expect(forced.pins?.pinsSamePrompt(as: heldPins) == false)
+    }
+
+    @Test func aLineThatChangesDuringARenewalIsStillOutdatedAfterIt() {
+        let builder = makePinned()
+        var (context, _) = outdatedCut(builder)
+        context.renewsPins = true
+        let renewed = builder.build(context)
+        context.renewsPins = false
+        context.pins = renewed.pins
+        context.textBefore += "until tomorrow "
+        let next = builder.build(context)
+        #expect(next.isOutdated && next.text == renewed.text + "until tomorrow ")
+    }
+
+    @Test func linesThatChangeBackAreNoLongerOutdated() {
+        let builder = makeBuilder()
+        var context = PromptContext(
+            appName: "Notes", now: sundayAfternoon, textBefore: "See you tomorrow ",
+            pins: PromptPins(start: .whole, lines: [], hasDate: false)
+        )
+        let held = builder.build(context)
+        #expect(held.isOutdated)
+        context.pins = held.pins
+        context.pins?.hasDate = false
+        context.textBefore = "See you "
+        let back = builder.build(context)
+        #expect(!back.isOutdated && back.pins?.linesOutdatedSince == nil)
     }
 }
 
@@ -435,9 +583,12 @@ let englishParagraph = """
         let text = "See you tomorrow. " + String(repeating: "Unrelated words here. ", count: 20)
         let builder = makeBuilder()
         let dropped = builder.build(PromptContext(appName: "App", now: sundayAfternoon, textBefore: text))
-        let kept = builder.build(PromptContext(appName: "App", now: sundayAfternoon, textBefore: text, keepsDate: true))
-        #expect(!dropped.includesDate && !dropped.text.contains("It is Sunday"))
-        #expect(kept.includesDate && kept.text.contains("It is Sunday, October 11, 2026, around 3:45 PM."))
+        let mentioned = builder.build(PromptContext(appName: "App", now: sundayAfternoon, textBefore: "See you tomorrow. "))
+        let kept = builder.build(PromptContext(
+            appName: "App", now: sundayAfternoon, textBefore: text, pins: mentioned.pins, renewsPins: true
+        ))
+        #expect(!dropped.text.contains("It is Sunday"))
+        #expect(kept.text.contains("It is Sunday, October 11, 2026, around 3:45 PM."))
     }
 
     @Test func timeRoundsDownToTheQuarterHour() {
@@ -473,6 +624,14 @@ let englishParagraph = """
     @Test func expectedLanguagesArePreferredAndRecentOnes() {
         let expected = LanguageDetector.expectedLanguages(preferred: ["en-US", "ar-US", "zh-Hans-CN"], recent: ["fr"])
         #expect(expected == ["en", "ar", "zh", "fr"])
+    }
+
+    @Test func eachTextInAListIsJudgedByTheLanguagesBeforeIt() {
+        let short = "tack så mycket"
+        let long = "Tack för ditt meddelande, jag blev väldigt glad när jag läste det i morse"
+        let many = [short, long, short, "see you"] + Array(repeating: englishParagraph, count: 50)
+        #expect(LanguageDetector.dominantLanguages(of: many) == [nil, "sv", "sv", nil] + Array(repeating: "en", count: 50))
+        #expect(LanguageDetector.dominantLanguages(of: []).isEmpty)
     }
 
     @Test func recentLanguagesKeepTheLatestFew() {

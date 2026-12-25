@@ -24,10 +24,13 @@ final class PowerMonitor {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
     }
 
-    private func update() {
+    static var isOnBattery: Bool {
         let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
-        let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
-        let onBattery = type == kIOPSBatteryPowerValue
+        return IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? == kIOPSBatteryPowerValue
+    }
+
+    private func update() {
+        let onBattery = Self.isOnBattery
         guard onBattery != isOnBattery else { return }
         isOnBattery = onBattery
         onChange?()

@@ -18,6 +18,7 @@ public actor CompletionEngine {
 
     private struct StageRequest: Sendable {
         var prompt: String
+        var besideOnly = false
         var continuation: CheckedContinuation<Bool, Never>?
     }
 
@@ -29,7 +30,7 @@ public actor CompletionEngine {
     private nonisolated let submissions = Atomic<Int>(0)
     private nonisolated let stageBox = Mutex<StageRequest?>(nil)
     private nonisolated let inPlaceStagings = Atomic<Int>(0)
-    private var staging: (tokens: [Int32], continuation: CheckedContinuation<Bool, Never>?)?
+    private var staging: (tokens: [Int32], besideOnly: Bool, continuation: CheckedContinuation<Bool, Never>?)?
     private var stagedInUnit = false
     private nonisolated let stepping: Stepping
     private var session: Session?
@@ -46,8 +47,7 @@ public actor CompletionEngine {
 
     public func load(modelAt url: URL, config: EngineConfig) throws -> LoadedModelInfo {
         unload()
-        let model = try LlamaModel(url: url, gpuLayers: config.gpuLayers)
-        let vocabulary = LlamaVocabulary(model: try LlamaModel(url: url, gpuLayers: 0, vocabularyOnly: true))
+        let (model, vocabulary) = try LlamaModel.loadWithVocabulary(url: url, gpuLayers: config.gpuLayers)
         let context = try LlamaContext(model: model, config: config, sequences: Self.sequenceCount, abort: abort)
         context.recordsBatches = stepping == .manual
         attach(Session(
@@ -158,7 +158,7 @@ public actor CompletionEngine {
                 return false
             }
             var stats = GenerationStats()
-            staging = (session.prepare(prompt: next.prompt, partialWord: "", stats: &stats).tokens, next.continuation)
+            staging = (session.prepare(prompt: next.prompt, partialWord: "", stats: &stats).tokens, next.besideOnly, next.continuation)
         }
         guard let session, let current = staging else { return false }
         abort.begin(abort.ticket)
@@ -169,6 +169,11 @@ public actor CompletionEngine {
                 return true
             case .done:
                 break
+            case .noRoom where current.besideOnly:
+                log.info("No room to stage beside the cached prompt; left the cached one in place")
+                staging = nil
+                current.continuation?.resume(returning: false)
+                return true
             case .noRoom:
                 let count = inPlaceStagings.add(1, ordering: .relaxed).newValue
                 log.info(
@@ -205,19 +210,27 @@ public actor CompletionEngine {
 
     // MARK: One-shot requests
 
-    public nonisolated func prewarm(prompt: String) async {
-        _ = await stage(prompt: prompt)
+    /// Decodes `prompt` beside the cached one while no request needs the engine. Returns false when a later staging
+    /// replaced it or it failed. Without room for both, the prompt replaces the cached one, or with `besideOnly`
+    /// nothing is decoded and this returns false.
+    public nonisolated func stage(prompt: String, besideOnly: Bool = false) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue(StageRequest(prompt: prompt, besideOnly: besideOnly, continuation: continuation))
+        }
     }
 
-    public nonisolated func stage(prompt: String) async -> Bool {
-        await withCheckedContinuation { continuation in
-            let replaced = stageBox.withLock { slot in
-                defer { slot = StageRequest(prompt: prompt, continuation: continuation) }
-                return slot
-            }
-            replaced?.continuation?.resume(returning: false)
-            if stepping == .automatic { wake() }
+    /// Like `stage(prompt:besideOnly:)` with `besideOnly`, for manual stepping: `EngineUnit.staged` tells when it is done.
+    public nonisolated func queueStaging(prompt: String) {
+        queue(StageRequest(prompt: prompt, besideOnly: true))
+    }
+
+    private nonisolated func queue(_ request: StageRequest) {
+        let replaced = stageBox.withLock { slot in
+            defer { slot = request }
+            return slot
         }
+        replaced?.continuation?.resume(returning: false)
+        if stepping == .automatic { wake() }
     }
 
     /// Runs a short search on a fixed prompt and discards it, so the GPU's first decodes after a load are not paid
@@ -252,14 +265,20 @@ public actor CompletionEngine {
     }
 
     public nonisolated func score(prompt: String, continuation: String) async throws -> ContinuationScore {
-        try await score(prompt: prompt, continuation: continuation, ticket: abort.ticket)
+        try await scores(prompt: prompt, continuations: [continuation], ticket: abort.ticket).first.flatMap { $0 }
+            ?? ContinuationScore(logprob: 0, characters: 0, tokens: 0)
     }
 
-    private func score(prompt: String, continuation: String, ticket: Int) throws -> ContinuationScore {
+    /// The log probability of each text as the continuation of `prompt`, scored together; nil for a text too long to score.
+    public nonisolated func logprobs(of continuations: [String], after prompt: String) async throws -> [Double?] {
+        try await scores(prompt: prompt, continuations: continuations, ticket: abort.ticket).map { $0?.logprob }
+    }
+
+    private func scores(prompt: String, continuations: [String], ticket: Int) throws -> [ContinuationScore?] {
         guard let session else { throw InferenceError.notLoaded }
         scheduler?.reset()
         abort.begin(ticket)
-        return try session.score(prompt: prompt, continuation: continuation, abort: abort)
+        return try session.scores(prompt: prompt, continuations: continuations, abort: abort)
     }
 
     /// The greedy continuation of `prompt` to the end of its line, decoded faster when it mostly copies `draft`.

@@ -17,6 +17,7 @@ final class CompletionCoordinator {
     nonisolated private static let log = Logger.gw("Coordinator")
     nonisolated private static let signposter = OSSignposter(logger: log)
     private static let typingWindow: Duration = .milliseconds(1500)
+    private static let longestSwapDelay: Duration = .seconds(10)
     private static let deletePause: Duration = .milliseconds(400)
     private static let autoSelectionDelay: Duration = .milliseconds(350)
     private static let briefPause: Duration = .seconds(4)
@@ -86,7 +87,11 @@ final class CompletionCoordinator {
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
+    /// The proofread is looking for errors and has not changed the field yet.
+    private var isFindingErrors = false
     private var notice: Task<Void, Never>?
+    private var contextStagings = 0
+    private var isRenewingPins = false
     private let typoJudge = TypoJudge()
     private var typoCheck: Task<Void, Never>?
     private var pendingUndo: PendingUndo?
@@ -128,7 +133,8 @@ final class CompletionCoordinator {
         keys.onPointer = { [weak self] isClick in self?.pointerMoved(isClick: isClick) }
         keys.onModifiers = { [weak self] change in self?.modifiersChanged(change) }
         power.onChange = { [weak self] in self?.models.reconcile() }
-        models.onReady = { [weak self] in self?.restageAfterLoad() }
+        models.onReady = { [weak self] in self?.prewarm() }
+        services.onWritingErased = { [weak self] in self?.models.forgetSections() }
         BackgroundSampling.isAllowed = { [weak self] in self?.preferences.ocrEnabled ?? false }
         power.start()
         models.start()
@@ -340,6 +346,7 @@ final class CompletionCoordinator {
         cancelGeneration()
         field = nil
         context = nil
+        models.forgetSections()
         contextTask?.cancel()
         contextTask = nil
         typedTail = ""
@@ -533,6 +540,9 @@ final class CompletionCoordinator {
         if selectionActions.isPassive {
             selectionActions.dismiss()
         }
+        if [.character, .deleteBackward, .deleteForward, .returnKey, .tab].contains(event.kind) {
+            cancelChecks()
+        }
         switch event.kind {
         case .character:
             lastTyping = .now
@@ -593,6 +603,13 @@ final class CompletionCoordinator {
         case .other:
             break
         }
+    }
+
+    /// Typing makes the result of a proofread or typo check useless, but not the work: each scoring or rewrite step ends
+    /// the suggestion request that waits in the engine, so no suggestion shows until the last step.
+    private func cancelChecks() {
+        typoCheck?.cancel()
+        if isFindingErrors { proofreading?.cancel() }
     }
 
     /// Accept keys can fire before the field read that follows a keystroke, so the suggestion and the
@@ -751,7 +768,12 @@ final class CompletionCoordinator {
         let contextReady = ContinuousClock.now
         guard !Task.isCancelled else { return }
         let midLine = snapshot.isMidLine
-        let prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, builder: builder)
+        var prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, builder: builder)
+        let renewsLater = prompt.isOutdated && mayStage(snapshot)
+        if prompt.isOutdated, !renewsLater {
+            prompt = await buildPrompt(for: snapshot, context: sessionContext, mode: mode, renewsPins: true, builder: builder)
+        }
+        if mode == .inline { keepPins(prompt.pins, from: sessionContext.pins, for: snapshot) }
         let length = completionLength
         var tuning = SearchTuning()
         tuning.unsureChance = length.unsureChance
@@ -768,23 +790,20 @@ final class CompletionCoordinator {
         )
         guard !Task.isCancelled, services.memory?.erasureCount == erasures else { return }
         let promptReady = ContinuousClock.now
+        if renewsLater { renewPins() }
         if mode == .inline {
             await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, trigger: trigger)
             return
         }
-        var onPartial: (@Sendable (String) -> Void)?
-        if mode == .draft {
-            onPartial = { [weak self] partial in
+        do {
+            let candidates = try await services.engine.complete(request) { [weak self] partial in
                 Task { @MainActor in self?.showDraftProgress(partial, from: snapshot, generation: id) }
             }
-        }
-        do {
-            let candidates = try await services.engine.complete(request, onPartial: onPartial)
             let done = ContinuousClock.now
             let stats = await services.engine.lastStats
             Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
             guard !Task.isCancelled else { return }
-            present(candidates.map(\.phrase), from: snapshot, kind: mode == .draft ? .draft : .completion)
+            present(candidates.map(\.phrase), from: snapshot, kind: .draft)
         } catch is CancellationError {
             return
         } catch {
@@ -814,10 +833,11 @@ final class CompletionCoordinator {
     }
 
     private func buildPrompt(
-        for snapshot: FieldSnapshot, context: SessionContext, mode: CompletionRequest.Mode, builder: PromptBuilder
+        for snapshot: FieldSnapshot, context: SessionContext, mode: CompletionRequest.Mode, renewsPins: Bool = false,
+        builder: PromptBuilder
     ) async -> BuiltPrompt {
         let rule = rule(for: snapshot)
-        let prompt = await Self.build(PromptContext(
+        return await Self.build(PromptContext(
             instructions: instructions(for: rule),
             userName: preferences.userName.isEmpty ? nil : preferences.userName,
             appName: snapshot.app.name,
@@ -833,14 +853,15 @@ final class CompletionCoordinator {
             textBefore: snapshot.textBefore,
             textAfter: snapshot.isMidLine ? snapshot.textAfter : "",
             mode: mode == .draft ? .draft : .inline,
-            keepsDate: context.keepsDate,
-            beforeAnchor: context.beforeAnchor
+            pins: context.pins,
+            renewsPins: renewsPins
         ), with: builder)
-        if prompt.includesDate, !context.keepsDate, field?.id == snapshot.id {
-            self.context?.keepsDate = true
-        }
-        if mode != .draft, field?.id == snapshot.id { self.context?.beforeAnchor = prompt.beforeAnchor }
-        return prompt
+    }
+
+    /// Keeps the pins of a prompt built from `used`, unless other pins took their place while it was built.
+    private func keepPins(_ pins: PromptPins?, from used: PromptPins?, for snapshot: FieldSnapshot) {
+        guard field?.id == snapshot.id, context?.pins == used else { return }
+        context?.pins = pins
     }
 
     @concurrent
@@ -848,9 +869,29 @@ final class CompletionCoordinator {
         builder.build(context)
     }
 
-    private func prewarm(_ snapshot: FieldSnapshot, context: SessionContext) {
-        guard field?.id == snapshot.id else { return }
-        Task { await stage(context) }
+    /// Decodes the focused field's prompt before the first request, which then starts from the same pins.
+    private func prewarm() {
+        guard let context else { return }
+        Task {
+            guard let current = field, let prompt = await renewedPrompt(for: current, context: context) else { return }
+            keepPins(prompt.pins, from: context.pins, for: current)
+            _ = await stage(prompt)
+        }
+    }
+
+    /// Stages the prompt with a new cut and new lines while key presses keep the old one, then switches to it.
+    /// When it cannot be staged the old pins stay, and the next request tries again until their grace ends.
+    private func renewPins() {
+        guard !isRenewingPins, contextStagings == 0, let session = contextTask, let context, let outdated = context.pins
+        else { return }
+        isRenewingPins = true
+        Task {
+            defer { isRenewingPins = false }
+            guard let current = field, let prompt = await renewedPrompt(for: current, context: context),
+                  contextStagings == 0, contextTask == session, await stage(prompt, besideOnly: true),
+                  contextTask == session, self.context?.pins?.pinsSamePrompt(as: outdated) == true else { return }
+            self.context?.pins = prompt.pins
+        }
     }
 
     private func mayComplete(_ snapshot: FieldSnapshot, forced: Bool) -> Bool {
@@ -915,17 +956,16 @@ final class CompletionCoordinator {
         }
         contextTask = task
         Task { [weak self] in
-            let loaded = await task.value
+            var loaded = await task.value
             guard let self, self.contextTask == task else { return }
             if refreshScreen {
-                await self.stage(loaded)
+                loaded.pins = await self.stage(loaded)
                 guard self.contextTask == task else { return }
             }
             self.context = loaded
+            self.models.forgetSections()
             Self.log.info("Context loaded: screen \(loaded.screenText?.count ?? 0, privacy: .public) chars, left window \(loaded.recentWindow?.text.count ?? 0, privacy: .public) chars, \(loaded.examples.count, privacy: .public) examples")
-            if !refreshScreen, let current = self.field {
-                self.prewarm(current, context: loaded)
-            }
+            if !refreshScreen { self.prewarm() }
             await self.swapInOCRText(from: request, session: task)
         }
         Task { _ = await bias(for: LanguageDetector.language(ofTextBefore: snapshot.textBefore)) }
@@ -936,29 +976,68 @@ final class CompletionCoordinator {
         let previous = context?.screenText?.count ?? 0
         guard contextTask == session, var next = context, text.count > previous else { return }
         next.screenText = text
-        await stage(next)
-        guard contextTask == session, context != nil else { return }
-        context?.screenText = text
+        guard await swapIn(next, session: session, change: { $0.screenText = text }) else { return }
         Self.log.info("Swapped in screen text from OCR: \(previous, privacy: .public) -> \(text.count, privacy: .public) chars")
+    }
+
+    /// Makes a change that only improves the context, `next` being the current context with that change. When its
+    /// prompt could not be staged beside the one in use, waits for a pause in typing, so that no key press waits for
+    /// the decode, but at most `longestSwapDelay`. Returns false when the field's context was loaded anew meanwhile.
+    private func swapIn(
+        _ next: SessionContext, session: Task<SessionContext, Never>, change: (inout SessionContext) -> Void
+    ) async -> Bool {
+        let pins = await stage(next, besideOnly: true)
+        if pins == nil { await typingPause(within: Self.longestSwapDelay) }
+        guard contextTask == session, var changed = context else { return false }
+        change(&changed)
+        if let pins { changed.pins = pins }
+        context = changed
+        models.forgetSections()
+        if pins == nil { prewarm() }
+        return true
+    }
+
+    private func typingPause(within limit: Duration) async {
+        let deadline = ContinuousClock.now + limit
+        while isTyping, let lastTyping, ContinuousClock.now < deadline {
+            do {
+                try await Task.sleep(until: min(lastTyping + Self.typingWindow, deadline), clock: .continuous)
+            } catch {
+                return
+            }
+        }
     }
 
     /// Decodes the prompt `next` gives the focused field beside the one in use, a few dozen tokens at a time
     /// while no suggestion request needs the engine; returns once that is done, replaced by a newer one, or
     /// skipped. Callers keep the current context, whose prompt the engine serves meanwhile, until this returns,
-    /// so no keystroke waits for the new context's decode (about a second for a screenful of text).
-    private func stage(_ next: SessionContext) async {
-        guard let current = field, let builder = models.builder, mayComplete(current, forced: true),
-              preferences.completionsEnabled, !isBrieflyPaused,
-              !(power.isOnBattery && preferences.batteryOnDemandOnly) else { return }
-        let prompt = await buildPrompt(for: current, context: next, mode: .inline, builder: builder)
-        let started = ContinuousClock.now
-        let staged = await services.engine.stage(prompt: prompt.text)
-        Self.log.info("Staged a new context in \(Self.ms(ContinuousClock.now - started), privacy: .public) ms\(staged ? "" : ", replaced", privacy: .public)")
+    /// so no keystroke waits for the new context's decode (about a second for a screenful of text). The staged
+    /// prompt has new pins, which the caller takes over with the context.
+    private func stage(_ next: SessionContext, besideOnly: Bool = false) async -> PromptPins? {
+        contextStagings += 1
+        defer { contextStagings -= 1 }
+        guard let current = field, let prompt = await renewedPrompt(for: current, context: next),
+              await stage(prompt, besideOnly: besideOnly) else { return nil }
+        return prompt.pins
     }
 
-    private func restageAfterLoad() {
-        guard let context else { return }
-        Task { await stage(context) }
+    private func renewedPrompt(for snapshot: FieldSnapshot, context: SessionContext) async -> BuiltPrompt? {
+        guard let builder = models.builder, mayStage(snapshot) else { return nil }
+        let erasures = services.memory?.erasureCount
+        let prompt = await buildPrompt(for: snapshot, context: context, mode: .inline, renewsPins: true, builder: builder)
+        return services.memory?.erasureCount == erasures ? prompt : nil
+    }
+
+    private func stage(_ prompt: BuiltPrompt, besideOnly: Bool = false) async -> Bool {
+        let started = ContinuousClock.now
+        let staged = await services.engine.stage(prompt: prompt.text, besideOnly: besideOnly)
+        Self.log.info("Staged a prompt in \(Self.ms(ContinuousClock.now - started), privacy: .public) ms\(staged ? "" : ", not taken", privacy: .public)")
+        return staged
+    }
+
+    private func mayStage(_ snapshot: FieldSnapshot) -> Bool {
+        mayComplete(snapshot, forced: true) && preferences.completionsEnabled && !isBrieflyPaused
+            && !(power.isOnBattery && preferences.batteryOnDemandOnly)
     }
 
     private func currentContext() async -> SessionContext {
@@ -974,14 +1053,15 @@ final class CompletionCoordinator {
         Task { [weak self, memory = services.memory, key = recorder.key] in
             let erasures = memory?.erasureCount ?? 0
             let examples = await ContextRequest.examples(for: snapshot, limit: limit, excluding: key, memory: memory)
-            guard let self, self.field?.id == snapshot.id, var next = self.context,
+            guard let self, self.field?.id == snapshot.id, let session = self.contextTask, var next = self.context,
                   next.examples != examples || next.erasureCount != erasures else { return }
             next.examples = examples
             next.erasureCount = erasures
-            await self.stage(next)
-            guard self.field?.id == snapshot.id, self.context != nil else { return }
-            self.context?.examples = examples
-            self.context?.erasureCount = erasures
+            let swapped = await self.swapIn(next, session: session) {
+                $0.examples = memory?.erasureCount ?? 0 == erasures ? examples : []
+                $0.erasureCount = erasures
+            }
+            guard swapped else { return }
             Self.log.info("Swapped in \(examples.count, privacy: .public) refreshed examples")
         }
     }
@@ -1264,7 +1344,7 @@ final class CompletionCoordinator {
     private func passTab() {
         guard let pid = field?.app.pid else { return }
         hideSuggestion()
-        TextInserter.postTab(to: pid)
+        TextInserter.post(.tab, to: pid)
     }
 
     private func insert(_ insertion: (text: String, replacing: Int), into snapshot: FieldSnapshot, kind: AcceptanceEvent.Kind) {
@@ -1392,7 +1472,7 @@ final class CompletionCoordinator {
         }
         if preferences.autoFixTypos, automatic, fixes.count == 1, let fix = fixes.first, fix.endsText(snapshot.textBefore),
            Self.autoFixLanguages.contains(language ?? "") {
-            autoFix(fix, in: snapshot)
+            applyFixes([fix], ignoring: [fix.word], in: snapshot)
             return
         }
         let candidates = [Phrase(fixes.map(\.correction).joined(separator: " "))]
@@ -1414,7 +1494,7 @@ final class CompletionCoordinator {
 
     private func typoScorer(
         for snapshot: FieldSnapshot, before textBefore: String, after suffix: String
-    ) async -> (@Sendable (String) async throws -> Double)? {
+    ) async -> TypoJudge.Score? {
         guard case .ready = appState.modelStatus, let builder = models.builder else { return nil }
         var before = snapshot
         before.textBefore = textBefore
@@ -1422,14 +1502,8 @@ final class CompletionCoordinator {
         let prompt = await buildPrompt(for: before, context: await currentContext(), mode: .inline, builder: builder)
         let engine = services.engine
         let (text, partial) = (prompt.text, prompt.partialWord)
-        return { candidate in
-            let scored = try await engine.score(prompt: text, continuation: partial + candidate + suffix)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        return { candidates in try await engine.logprobs(of: candidates.map { partial + $0 + suffix }, after: text) }
     }
-
-    private struct UnscoredContinuation: Error {}
 
     /// Underlines the misspelled words and shows the text as it reads fixed, in a card below the caret's line.
     private func showTypos(_ fixes: [TypoFix], in snapshot: FieldSnapshot) -> Bool {
@@ -1466,11 +1540,17 @@ final class CompletionCoordinator {
     private func acceptTypos() {
         guard let current = suggestion, case .typos(let fixes) = current.kind, let snapshot = field else { return }
         hideSuggestion()
+        applyFixes(fixes, ignoring: [], in: snapshot)
+    }
+
+    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
+    private func applyFixes(_ fixes: [TypoFix], ignoring words: [String], in snapshot: FieldSnapshot) {
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: []), in: snapshot)
+        armUndo(.typed(edit, ignoring: words), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
+        lastTyping = .now
+        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
     }
 
     private func edit(applying fixes: [TypoFix], in snapshot: FieldSnapshot) -> Proofread? {
@@ -1484,12 +1564,6 @@ final class CompletionCoordinator {
         return edit
     }
 
-    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
-    private func continueAfter(_ edit: Proofread, in snapshot: FieldSnapshot) {
-        lastTyping = .now
-        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
-    }
-
     private func dismissOrIgnoreTypos() {
         guard case .typos(let fixes) = suggestion?.kind else {
             dismiss()
@@ -1497,14 +1571,6 @@ final class CompletionCoordinator {
         }
         fixes.forEach { preferences.ignoreTypo($0.word) }
         hideSuggestion()
-    }
-
-    private func autoFix(_ fix: TypoFix, in snapshot: FieldSnapshot) {
-        guard let edit = edit(applying: [fix], in: snapshot) else { return }
-        recordAcceptance(of: fix.correction, kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: [fix.word]), in: snapshot)
-        markChanged(TypoFix.correctedWords([fix], in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
     }
 
     // MARK: Undo
@@ -1917,6 +1983,8 @@ final class CompletionCoordinator {
         }
         showNotice(.busy, in: snapshot, for: nil)
         let outcome: Corrector.Outcome
+        isFindingErrors = true
+        defer { isFindingErrors = false }
         do {
             outcome = try await Corrector().corrections(
                 in: scope.text, language: language, propose: propose, score: score,
@@ -1947,6 +2015,7 @@ final class CompletionCoordinator {
             showNotice(failed ? Badge("Proofread failed", icon: .alert) : Badge("No errors", icon: .check), in: latest)
             return
         }
+        isFindingErrors = false
         guard await keysReleased(in: latest) else { return }
         let correction = Correction(scope: scope, edits: outcome.edits)
         let applied = await perform(
@@ -1997,11 +2066,7 @@ final class CompletionCoordinator {
     private func correctionScorer() async -> EditVerifier.Score? {
         guard case .ready = appState.modelStatus else { return nil }
         let engine = services.engine
-        return { before, continuation in
-            let scored = try await engine.score(prompt: before, continuation: continuation)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        return { before, continuations in try await engine.logprobs(of: continuations, after: before) }
     }
 
     /// Marks the corrected text before the caret, from the first corrected word, as inserted, so it is not saved

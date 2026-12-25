@@ -28,10 +28,7 @@ public enum TextInserter {
     public static func deleteBackward(count: Int, in pid: pid_t) async {
         guard count > 0, let source = markedSource() else { return }
         for _ in 0..<count {
-            for keyDown in [true, false] {
-                post(keyCode: kVK_Delete, keyDown: keyDown, flags: [], source: source, to: pid)
-                await pause()
-            }
+            await press(kVK_Delete, source: source, to: pid)
         }
     }
 
@@ -40,10 +37,7 @@ public enum TextInserter {
         guard offset != 0, let source = markedSource() else { return }
         let keyCode = offset < 0 ? kVK_LeftArrow : kVK_RightArrow
         for _ in 0..<abs(offset) {
-            for keyDown in [true, false] {
-                post(keyCode: keyCode, keyDown: keyDown, flags: [], source: source, to: pid)
-                await pause()
-            }
+            await press(keyCode, source: source, to: pid)
         }
     }
 
@@ -52,10 +46,7 @@ public enum TextInserter {
     public static func commitComposition(in pid: pid_t) async {
         guard let source = markedSource() else { return }
         for keyCode in [kVK_LeftArrow, kVK_RightArrow] {
-            for keyDown in [true, false] {
-                post(keyCode: keyCode, keyDown: keyDown, flags: [], source: source, to: pid)
-                await pause()
-            }
+            await press(keyCode, source: source, to: pid)
         }
     }
 
@@ -63,10 +54,14 @@ public enum TextInserter {
     public static func selectBackward(count: Int, in pid: pid_t) async {
         guard count > 0, let source = markedSource() else { return }
         for _ in 0..<count {
-            for keyDown in [true, false] {
-                post(keyCode: kVK_LeftArrow, keyDown: keyDown, flags: .maskShift, source: source, to: pid)
-                await pause()
-            }
+            await press(kVK_LeftArrow, flags: .maskShift, source: source, to: pid)
+        }
+    }
+
+    private static func press(_ keyCode: Int, flags: CGEventFlags = [], source: CGEventSource, to pid: pid_t) async {
+        for keyDown in [true, false] {
+            post(keyCode: keyCode, keyDown: keyDown, flags: flags, source: source, to: pid)
+            await pause()
         }
     }
 
@@ -80,10 +75,6 @@ public enum TextInserter {
             await pause(.milliseconds(20))
         }
         return true
-    }
-
-    public static func postTab(to pid: pid_t) {
-        postKeyPress(keyCode: kVK_Tab, flags: [], to: pid)
     }
 
     public static func post(_ hotKey: HotKey, to pid: pid_t) {

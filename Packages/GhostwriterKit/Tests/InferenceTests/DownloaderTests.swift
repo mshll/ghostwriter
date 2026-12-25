@@ -190,9 +190,13 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         await downloader.suspendAll()
     }
 
+    /// Fails after a minute: on a small CI machine the engine tests can hold up a download for over 10 s.
     func waitUntil(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while await !condition() {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     func startStalledDownload(_ downloader: ModelDownloader, _ spec: ModelSpec) async throws -> Task<URL, any Error> {
