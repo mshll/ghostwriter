@@ -210,10 +210,6 @@ public actor CompletionEngine {
 
     // MARK: One-shot requests
 
-    public nonisolated func prewarm(prompt: String) async {
-        _ = await stage(prompt: prompt)
-    }
-
     /// Decodes `prompt` beside the cached one while no request needs the engine. Returns false when a later staging
     /// replaced it or it failed. Without room for both, the prompt replaces the cached one, or with `besideOnly`
     /// nothing is decoded and this returns false.

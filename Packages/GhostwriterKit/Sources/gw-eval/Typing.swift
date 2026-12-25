@@ -50,12 +50,7 @@ func score(_ options: Options, set: URL) async throws {
     print("scored \(results.count) rows in \(format(milliseconds(since: start) / 1000)) s")
     printGroups("lang", results, key: \.lang, columns: " rows     bpc  chars/tok", line: line)
     printGroups("kind", results, key: { $0.kind ?? "-" }, columns: " rows     bpc  chars/tok", line: line)
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(results).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(results, to: options.json)
 }
 
 struct TypingResult: Encodable {
@@ -89,7 +84,7 @@ func simulateTyping(_ options: Options, set: URL) async throws {
     var results: [TypingResult] = []
     let start = ContinuousClock.now
     for row in rows {
-        let target = Array(folded(row.truth ?? ""))
+        let target = Array(ShownSuggestion.normalized(row.truth ?? ""))
         await suggester.reset()
         if interval != nil { try await suggester.prewarm(for: row, before: String(row.before.dropLast())) }
         var result = TypingResult(
@@ -185,12 +180,7 @@ func simulateTyping(_ options: Options, set: URL) async throws {
     print("simulated \(results.count) rows in \(format(milliseconds(since: start) / 1000)) s" + (options.typingSpeed.map { " at \(format($0)) characters per second" } ?? ""))
     printGroups("lang", results, key: \.lang, columns: columns, line: line)
     printGroups("kind", results, key: { $0.kind ?? "-" }, columns: columns, line: line)
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(results).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(results, to: options.json)
 }
 
 protocol Suggester {
@@ -207,7 +197,7 @@ struct LlamaSuggester: Suggester {
     }
 
     func prewarm(for row: Row, before: String) async throws {
-        await harness.engine.prewarm(prompt: try harness.request(for: row, before: before).prompt)
+        _ = await harness.engine.stage(prompt: try harness.request(for: row, before: before).prompt)
     }
 
     func suggest(for row: Row, before: String) async throws -> [Candidate] {
@@ -228,19 +218,8 @@ private func firstWordAgreement(_ candidates: [Candidate]) -> Double {
     return agreeing / weights.reduce(0, +)
 }
 
-func folded(_ text: String) -> String {
-    String(text.map { character -> Character in
-        switch character {
-        case "\u{2018}", "\u{2019}": "'"
-        case "\u{201C}", "\u{201D}": "\""
-        case "\u{00A0}": " "
-        default: character
-        }
-    })
-}
-
 func folded(_ phrase: Phrase) -> Phrase {
-    Phrase(folded(phrase.text), unsureStarts: phrase.unsureStarts)
+    Phrase(ShownSuggestion.normalized(phrase.text), unsureStarts: phrase.unsureStarts)
 }
 
 func advance(_ candidates: [Phrase], by typed: String) -> [Phrase] {

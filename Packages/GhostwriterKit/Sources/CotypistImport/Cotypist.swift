@@ -64,8 +64,6 @@ public struct Cotypist: Sendable {
         } catch .unreadable {
             Self.log.info("Retrying the Cotypist import in case Cotypist was writing")
             return try read(passphrase: passphrase)
-        } catch {
-            throw error
         }
     }
 
