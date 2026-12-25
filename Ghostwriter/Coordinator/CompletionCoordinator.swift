@@ -206,9 +206,11 @@ final class CompletionCoordinator {
         }
     }
 
-    private var isOnEverywhere: Bool {
-        SuggestionSwitch(preferences: preferences, appState: appState, appRules: services.appRules).isOnEverywhere
+    private var suggestionSwitch: SuggestionSwitch {
+        SuggestionSwitch(preferences: preferences, appState: appState, appRules: services.appRules)
     }
+
+    private var isOnEverywhere: Bool { suggestionSwitch.isOnEverywhere }
 
     private func followSuggestionSwitch() {
         let isOn = withObservationTracking {
@@ -269,6 +271,7 @@ final class CompletionCoordinator {
     /// The field keeps its focus while another app is in front, but keys pressed now go to that app.
     private func fieldAppLeft() {
         overlay.resetBackground()
+        forgetTyped()
         clearPendingUndo()
         endDeleting()
         hideAll()
@@ -351,8 +354,7 @@ final class CompletionCoordinator {
         models.forgetSections()
         contextTask?.cancel()
         contextTask = nil
-        typedTail = ""
-        typedSinceRead = ""
+        forgetTyped()
         editedSinceRead = false
         terminalSpaces = nil
         caretMove = nil
@@ -555,13 +557,17 @@ final class CompletionCoordinator {
         switch event.kind {
         case .character:
             lastTyping = .now
-            let isTracked = field != nil && isOnEverywhere
-            if isTracked { typedTail = String((typedTail + event.characters).suffix(64)) }
+            let isFollowed = followsTyping(in: tracker.keyboardFocusPID())
+            if isFollowed {
+                typedTail = String((typedTail + event.characters).suffix(64))
+            } else {
+                forgetTyped()
+            }
             recorder.typed(event.characters.count)
             charactersSinceExamples += event.characters.count
             // An input method turns keys into other text, so only the field read shows what was typed.
             switch InputSource.current {
-            case .keyboardLayout where isTracked:
+            case .keyboardLayout where isFollowed:
                 typedSinceRead += event.characters
                 followTypedCharacters(event.characters)
             case .inputMethod:
@@ -620,6 +626,17 @@ final class CompletionCoordinator {
     private func cancelChecks() {
         typoCheck?.cancel()
         if isFindingErrors { proofreading?.cancel() }
+    }
+
+    /// Whether keys pressed in the app `pid` go to the followed field. What is typed anywhere else is not kept.
+    private func followsTyping(in pid: pid_t?) -> Bool {
+        guard let app = field?.app, app.pid == pid else { return false }
+        return suggestionSwitch.isOnEverywhere && suggestionSwitch.isOn(in: app.bundleID)
+    }
+
+    private func forgetTyped() {
+        typedTail = ""
+        typedSinceRead = ""
     }
 
     /// Accept keys can fire before the field read that follows a keystroke, so the suggestion and the
