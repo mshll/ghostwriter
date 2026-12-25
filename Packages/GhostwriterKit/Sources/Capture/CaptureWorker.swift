@@ -73,7 +73,8 @@ actor CaptureWorker {
         if preparationRetry?.pid == pid { preparationRetry = nil }
     }
 
-    func read(_ app: AppTarget, rule: AppRule, readsTerminalAgentPrompts: Bool) -> ReadOutcome {
+    func read(_ app: AppTarget, rule: AppRule, readsTerminalAgentPrompts: Bool, start: ReadStart) -> ReadOutcome {
+        start.mark()
         let started = ContinuousClock.now
         let callsBefore = AXElement.callCount
         let signpost = Self.signposter.beginInterval("FieldRead")

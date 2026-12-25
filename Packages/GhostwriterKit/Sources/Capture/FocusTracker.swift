@@ -265,8 +265,10 @@ public final class FocusTracker {
         let request = ReadRequest(
             app: app, rule: rule(for: app.identity.bundleID), readsTerminalAgentPrompts: readsTerminalAgentPrompts
         )
-        return await reads.value(for: request) { [worker] in
-            await worker.read(app, rule: request.rule, readsTerminalAgentPrompts: request.readsTerminalAgentPrompts)
+        return await reads.value(for: request) { start in
+            await worker.read(
+                app, rule: request.rule, readsTerminalAgentPrompts: request.readsTerminalAgentPrompts, start: start
+            )
         }
     }
 

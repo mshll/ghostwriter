@@ -1,32 +1,40 @@
-/// Runs reads one at a time and lets every caller that asks before a read starts share its result. A slow app then
-/// has at most one read waiting per key, and no caller gets text from before it asked.
+import Synchronization
+
+/// Set by the worker when it begins a read, so a caller can tell a waiting read from a running one.
+final class ReadStart: Sendable {
+    private let happened = Atomic(false)
+
+    var hasHappened: Bool { happened.load(ordering: .acquiring) }
+
+    func mark() { happened.store(true, ordering: .releasing) }
+}
+
+/// Lets callers that ask while the latest read still waits share its result, so reads of a slow app do not pile up.
+/// A read that has started is never shared: its text may be from before the caller asked.
 @MainActor
 final class SharedReads<Key: Equatable, Value: Sendable> {
-    private struct Entry {
-        var id: Int
-        var key: Key
-        var task: Task<Value, Never>
+    private final class Read {
+        let key: Key
+        let start = ReadStart()
+        var joined: [CheckedContinuation<Value, Never>] = []
+
+        init(key: Key) {
+            self.key = key
+        }
     }
 
-    private var waiting: Entry?
-    private var last: Entry?
-    private var nextID = 0
+    private var latest: Read?
 
-    func value(for key: Key, read: @escaping @Sendable () async -> Value) async -> Value {
-        if let waiting, waiting.key == key { return await waiting.task.value }
-        let id = nextID
-        nextID += 1
-        let previous = last?.task
-        let task = Task {
-            _ = await previous?.value
-            if waiting?.id == id { waiting = nil }
-            let value = await read()
-            if last?.id == id { last = nil }
-            return value
+    /// `read` must mark the start before it looks at the field.
+    func value(for key: Key, read: (ReadStart) async -> Value) async -> Value {
+        if let latest, latest.key == key, !latest.start.hasHappened {
+            return await withCheckedContinuation { latest.joined.append($0) }
         }
-        let entry = Entry(id: id, key: key, task: task)
-        waiting = entry
-        last = entry
-        return await task.value
+        let own = Read(key: key)
+        latest = own
+        let value = await read(own.start)
+        if latest === own { latest = nil }
+        own.joined.forEach { $0.resume(returning: value) }
+        return value
     }
 }

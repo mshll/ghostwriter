@@ -1,38 +1,36 @@
 import Testing
 @testable import Capture
 
-/// A field whose reads end only when the test says so.
+/// A field whose reads begin and end when the test says so.
 @MainActor
 private final class SlowField {
     var text = ""
     var asked = 0
-    private(set) var started: [String] = []
-    private(set) var running = 0
-    private(set) var mostRunning = 0
-    private var open: [CheckedContinuation<Void, Never>] = []
+    private(set) var reads: [String] = []
+    private var pending: [(start: ReadStart, seen: String?, done: CheckedContinuation<String, Never>)] = []
 
-    func read(_ key: String) async -> String {
-        started.append(key)
-        running += 1
-        mostRunning = max(mostRunning, running)
-        let seen = text
-        await withCheckedContinuation { open.append($0) }
-        running -= 1
-        return seen
+    func read(_ key: String, _ start: ReadStart) async -> String {
+        reads.append(key)
+        return await withCheckedContinuation { pending.append((start, nil, $0)) }
     }
 
-    func finishRead() async {
-        while open.isEmpty { await Task.yield() }
-        open.removeFirst().resume()
+    func begin() {
+        pending[0].start.mark()
+        pending[0].seen = text
     }
 
-    func waitForStart(of count: Int) async {
-        while started.count < count { await Task.yield() }
+    func finish() {
+        let read = pending.removeFirst()
+        read.done.resume(returning: read.seen ?? text)
+    }
+
+    func finishAll() {
+        while !pending.isEmpty { finish() }
     }
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct SharedReadsTests {
+@Suite struct SharedReadsTests {
     private let field = SlowField()
     private let reads = SharedReads<String, String>()
 
@@ -41,64 +39,56 @@ private final class SlowField {
         let before = field.asked
         let task = Task {
             field.asked += 1
-            return await reads.value(for: key) { [field] in await field.read(key) }
+            return await reads.value(for: key) { await field.read(key, $0) }
         }
         while field.asked == before { await Task.yield() }
         return task
     }
 
-    @Test func requestsDuringARunningReadShareTheNextOne() async {
+    @Test func requestsWhileAReadWaitsShareIt() async throws {
         field.text = "a"
-        let first = await request()
-        await field.waitForStart(of: 1)
-        var later: [Task<String, Never>] = []
+        let running = await request()
+        field.begin()
+        var waiting: [Task<String, Never>] = []
         for text in ["ab", "abc", "abcd"] {
             field.text = text
-            later.append(await request())
+            waiting.append(await request())
         }
-        await field.finishRead()
-        #expect(await first.value == "a")
-        await field.finishRead()
-        for task in later { #expect(await task.value == "abcd") }
-        #expect(field.started.count == 2)
+        try #require(field.reads.count == 2)
+        field.finishAll()
+        #expect(await running.value == "a")
+        for task in waiting { #expect(await task.value == "abcd") }
     }
 
-    @Test func aRequestNeverGetsAReadThatStartedBeforeIt() async {
+    @Test func aRequestNeverSharesAReadThatHasStarted() async throws {
         field.text = "a"
         let first = await request()
-        await field.waitForStart(of: 1)
+        field.begin()
         field.text = "ab"
         let second = await request()
-        await field.finishRead()
+        try #require(field.reads.count == 2)
+        field.finishAll()
         #expect(await first.value == "a")
-        await field.waitForStart(of: 2)
-        field.text = "abc"
-        let third = await request()
-        await field.finishRead()
         #expect(await second.value == "ab")
-        await field.finishRead()
-        #expect(await third.value == "abc")
     }
 
-    @Test func differentKeysReadSeparatelyInOrder() async {
-        let first = await request("mail")
-        await field.waitForStart(of: 1)
-        let second = await request("mail")
-        let third = await request("notes")
-        for _ in 0 ..< 3 { await field.finishRead() }
-        for task in [first, second, third] { _ = await task.value }
-        #expect(field.started == ["mail", "mail", "notes"])
-        #expect(field.mostRunning == 1)
+    @Test func otherKeysGetTheirOwnRead() async throws {
+        let tasks = [await request("mail"), await request("notes"), await request("notes")]
+        try #require(field.reads == ["mail", "notes"])
+        field.finishAll()
+        for task in tasks { _ = await task.value }
     }
 
-    @Test func aRequestAfterAllReadsEndedReadsAgain() async {
+    @Test func aRequestAfterAFinishedReadReadsAgain() async throws {
         field.text = "a"
         let first = await request()
-        await field.finishRead()
+        field.begin()
+        field.finishAll()
         #expect(await first.value == "a")
         field.text = "ab"
         let second = await request()
-        await field.finishRead()
+        try #require(field.reads.count == 2)
+        field.finishAll()
         #expect(await second.value == "ab")
     }
 }
