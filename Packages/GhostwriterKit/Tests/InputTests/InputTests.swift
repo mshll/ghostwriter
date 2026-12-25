@@ -229,11 +229,9 @@ import Testing
         #expect(HotKey.digit(10) == nil)
     }
 
-    @MainActor @Test func displayStrings() {
-        #expect(HotKey.tab.displayString == "⇥")
-        #expect(HotKey.optionTab.displayString == "⌥⇥")
-        #expect(HotKey(keyCode: UInt16(kVK_Escape), modifierFlags: [.command, .shift, .control]).displayString == "⌃⇧⌘⎋")
-        #expect(!HotKey.keyAboveTab.displayString.isEmpty)
+    @MainActor @Test func namesKeysByTheirCharacterWithoutModifiers() {
+        #expect(KeyboardLayout.characters(for: UInt16(kVK_Space)) == " ")
+        #expect(KeyboardLayout.characters(for: UInt16.max) == nil)
     }
 
     @Test func keyAboveTabIsIsoOrAnsi() async {

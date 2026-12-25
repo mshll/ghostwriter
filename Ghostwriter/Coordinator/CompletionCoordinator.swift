@@ -129,6 +129,7 @@ final class CompletionCoordinator {
         keys.onModifiers = { [weak self] change in self?.modifiersChanged(change) }
         power.onChange = { [weak self] in self?.models.reconcile() }
         models.onReady = { [weak self] in self?.restageAfterLoad() }
+        services.onWritingErased = { [weak self] in self?.models.forgetSections() }
         BackgroundSampling.isAllowed = { [weak self] in self?.preferences.ocrEnabled ?? false }
         power.start()
         models.start()
@@ -340,6 +341,7 @@ final class CompletionCoordinator {
         cancelGeneration()
         field = nil
         context = nil
+        models.forgetSections()
         contextTask?.cancel()
         contextTask = nil
         typedTail = ""
@@ -772,19 +774,15 @@ final class CompletionCoordinator {
             await streamSuggestions(for: request, from: snapshot, keystroke: keystroke, preparation: promptReady - started, trigger: trigger)
             return
         }
-        var onPartial: (@Sendable (String) -> Void)?
-        if mode == .draft {
-            onPartial = { [weak self] partial in
+        do {
+            let candidates = try await services.engine.complete(request) { [weak self] partial in
                 Task { @MainActor in self?.showDraftProgress(partial, from: snapshot, generation: id) }
             }
-        }
-        do {
-            let candidates = try await services.engine.complete(request, onPartial: onPartial)
             let done = ContinuousClock.now
             let stats = await services.engine.lastStats
             Self.log.info("Timing ms: context \(Self.ms(contextReady - started), privacy: .public), prompt \(Self.ms(promptReady - contextReady), privacy: .public), engine \(Self.ms(done - promptReady), privacy: .public) (prefill \(Int(stats.prefillMilliseconds), privacy: .public), search \(Int(stats.searchMilliseconds), privacy: .public)), tokens \(stats.reusedTokens, privacy: .public)/\(stats.promptTokens, privacy: .public) reused, \(candidates.count, privacy: .public) candidates")
             guard !Task.isCancelled else { return }
-            present(candidates.map(\.phrase), from: snapshot, kind: mode == .draft ? .draft : .completion)
+            present(candidates.map(\.phrase), from: snapshot, kind: .draft)
         } catch is CancellationError {
             return
         } catch {
@@ -922,6 +920,7 @@ final class CompletionCoordinator {
                 guard self.contextTask == task else { return }
             }
             self.context = loaded
+            self.models.forgetSections()
             Self.log.info("Context loaded: screen \(loaded.screenText?.count ?? 0, privacy: .public) chars, left window \(loaded.recentWindow?.text.count ?? 0, privacy: .public) chars, \(loaded.examples.count, privacy: .public) examples")
             if !refreshScreen, let current = self.field {
                 self.prewarm(current, context: loaded)
@@ -938,6 +937,7 @@ final class CompletionCoordinator {
         await stage(next)
         guard contextTask == session, context != nil else { return }
         context?.screenText = text
+        models.forgetSections()
         Self.log.info("Swapped in screen text from OCR: \(previous, privacy: .public) -> \(text.count, privacy: .public) chars")
     }
 
@@ -981,6 +981,7 @@ final class CompletionCoordinator {
             guard self.field?.id == snapshot.id, self.context != nil else { return }
             self.context?.examples = examples
             self.context?.erasureCount = erasures
+            self.models.forgetSections()
             Self.log.info("Swapped in \(examples.count, privacy: .public) refreshed examples")
         }
     }
@@ -1263,7 +1264,7 @@ final class CompletionCoordinator {
     private func passTab() {
         guard let pid = field?.app.pid else { return }
         hideSuggestion()
-        TextInserter.postTab(to: pid)
+        TextInserter.post(.tab, to: pid)
     }
 
     private func insert(_ insertion: (text: String, replacing: Int), into snapshot: FieldSnapshot, kind: AcceptanceEvent.Kind) {
@@ -1391,7 +1392,7 @@ final class CompletionCoordinator {
         }
         if preferences.autoFixTypos, automatic, fixes.count == 1, let fix = fixes.first, fix.endsText(snapshot.textBefore),
            Self.autoFixLanguages.contains(language ?? "") {
-            autoFix(fix, in: snapshot)
+            applyFixes([fix], ignoring: [fix.word], in: snapshot)
             return
         }
         let candidates = [Phrase(fixes.map(\.correction).joined(separator: " "))]
@@ -1459,11 +1460,17 @@ final class CompletionCoordinator {
     private func acceptTypos() {
         guard let current = suggestion, case .typos(let fixes) = current.kind, let snapshot = field else { return }
         hideSuggestion()
+        applyFixes(fixes, ignoring: [], in: snapshot)
+    }
+
+    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
+    private func applyFixes(_ fixes: [TypoFix], ignoring words: [String], in snapshot: FieldSnapshot) {
         guard let edit = edit(applying: fixes, in: snapshot) else { return }
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: []), in: snapshot)
+        armUndo(.typed(edit, ignoring: words), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
+        lastTyping = .now
+        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
     }
 
     private func edit(applying fixes: [TypoFix], in snapshot: FieldSnapshot) -> Proofread? {
@@ -1477,12 +1484,6 @@ final class CompletionCoordinator {
         return edit
     }
 
-    /// Counts as typing, so the read that shows the corrected text asks for a suggestion.
-    private func continueAfter(_ edit: Proofread, in snapshot: FieldSnapshot) {
-        lastTyping = .now
-        scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
-    }
-
     private func dismissOrIgnoreTypos() {
         guard case .typos(let fixes) = suggestion?.kind else {
             dismiss()
@@ -1490,14 +1491,6 @@ final class CompletionCoordinator {
         }
         fixes.forEach { preferences.ignoreTypo($0.word) }
         hideSuggestion()
-    }
-
-    private func autoFix(_ fix: TypoFix, in snapshot: FieldSnapshot) {
-        guard let edit = edit(applying: [fix], in: snapshot) else { return }
-        recordAcceptance(of: fix.correction, kind: .typo, bundleID: snapshot.app.bundleID)
-        armUndo(.typed(edit, ignoring: [fix.word]), in: snapshot)
-        markChanged(TypoFix.correctedWords([fix], in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
-        continueAfter(edit, in: snapshot)
     }
 
     // MARK: Undo

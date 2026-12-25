@@ -281,3 +281,19 @@ import Testing
         await engine.unload()
     }
 }
+
+@Suite struct ModelLoadTests {
+    @Test(arguments: [nil, Data(), Data("GGUF".utf8), Data(repeating: 7, count: 4096)] as [Data?])
+    func aFileThatIsNoModelFailsWithItsName(contents: Data?) async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "gw-load-\(UUID().uuidString).gguf")
+        if let contents { try contents.write(to: file) }
+        defer { if contents != nil { #expect(throws: Never.self) { try FileManager.default.removeItem(at: file) } } }
+        let engine = CompletionEngine()
+        await #expect { try await engine.load(modelAt: file, config: EngineConfig()) } throws: { error in
+            guard case InferenceError.modelLoadFailed(let name) = error else { return false }
+            return name == file.lastPathComponent
+        }
+        #expect(await !engine.isLoaded)
+        #expect(engine.tokenizer == nil)
+    }
+}

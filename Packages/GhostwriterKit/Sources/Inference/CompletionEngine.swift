@@ -46,8 +46,7 @@ public actor CompletionEngine {
 
     public func load(modelAt url: URL, config: EngineConfig) throws -> LoadedModelInfo {
         unload()
-        let model = try LlamaModel(url: url, gpuLayers: config.gpuLayers)
-        let vocabulary = LlamaVocabulary(model: try LlamaModel(url: url, gpuLayers: 0, vocabularyOnly: true))
+        let (model, vocabulary) = try LlamaModel.loadWithVocabulary(url: url, gpuLayers: config.gpuLayers)
         let context = try LlamaContext(model: model, config: config, sequences: Self.sequenceCount, abort: abort)
         context.recordsBatches = stepping == .manual
         attach(Session(

@@ -83,6 +83,11 @@ struct SectionFitter {
 
     static let anchorLength = 64
 
+    /// How many characters from the end `fitEnd` looks at. One more than it keeps, so longer text still counts as cut.
+    static func reach(budget: Int, slack: Int) -> Int {
+        max(0, budget + max(0, slack)) * maxCharactersPerToken + 1
+    }
+
     private static func kept(_ window: Substring, from anchor: String) -> String? {
         let marked = anchor.hasPrefix(marker)
         guard let range = window.firstRange(of: marked ? anchor.dropFirst(marker.count) : anchor[...]) else { return nil }
