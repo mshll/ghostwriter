@@ -57,8 +57,8 @@ final class CompletionCoordinator {
     private var field: FieldSnapshot?
     private var context: SessionContext?
     private var contextTask: Task<SessionContext, Never>?
-    /// The title of the page the context was asked for.
-    private var contextTitle: String?
+    /// The page the context was asked for.
+    private var contextPage: WindowPage?
     private var suggestion: ActiveSuggestion?
     private var deferred: ActiveSuggestion?
     private var suggestionUsed = false
@@ -404,13 +404,8 @@ final class CompletionCoordinator {
             selectionMoved(in: snapshot)
         }
         recorder.update(snapshot)
-        if !WindowTitle.maySharePage(contextTitle, snapshot.windowTitle) {
-            Self.log.info("Reloading context: the window shows another page")
+        if replaceContextOfAnotherPage(for: snapshot) {
             hideSuggestion()
-            cancelGeneration()
-            context = nil
-            models.forgetSections()
-            loadContext(for: snapshot)
         } else if titleChanged, let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
             // Recent contexts are kept: titles also change with edit markers right after focus.
             Self.log.info("Reloading context: the window title changed")
@@ -1023,6 +1018,18 @@ final class CompletionCoordinator {
 
     // MARK: Context
 
+    /// An app can show another chat or page around the field that has focus. True when the context was of another one.
+    @discardableResult
+    private func replaceContextOfAnotherPage(for snapshot: FieldSnapshot) -> Bool {
+        guard contextPage?.isSame(as: WindowPage(snapshot)) == false else { return false }
+        Self.log.info("Reloading context: the window shows another page")
+        cancelGeneration()
+        context = nil
+        models.forgetSections()
+        loadContext(for: snapshot)
+        return true
+    }
+
     private func loadContext(for snapshot: FieldSnapshot, refreshScreen: Bool = false) {
         let rule = rule(for: snapshot)
         let request = ContextRequest(
@@ -1035,7 +1042,7 @@ final class CompletionCoordinator {
             sessionKey: recorder.key, refreshScreen: refreshScreen
         )
         charactersSinceExamples = 0
-        contextTitle = snapshot.windowTitle
+        contextPage = WindowPage(snapshot)
         let task = Task { [memory = services.memory, screen, recentWindows, builder = models.builder] in
             await request.load(memory: memory, screen: screen, recentWindows: recentWindows, builder: builder)
         }
@@ -1136,13 +1143,13 @@ final class CompletionCoordinator {
     }
 
     private func refreshExamplesIfNeeded(for snapshot: FieldSnapshot) {
-        guard context != nil, charactersSinceExamples > Self.examplesRefreshCharacters else { return }
+        guard context != nil, let session = contextTask, charactersSinceExamples > Self.examplesRefreshCharacters else { return }
         charactersSinceExamples = 0
         let limit = Self.exampleLimits[preferences.personalizationStrength]
         Task { [weak self, memory = services.memory, key = recorder.key] in
             let erasures = memory?.erasureCount ?? 0
             let examples = await ContextRequest.examples(for: snapshot, limit: limit, excluding: key, memory: memory)
-            guard let self, self.field?.id == snapshot.id, let session = self.contextTask, var next = self.context,
+            guard let self, self.contextTask == session, var next = self.context,
                   next.examples != examples || next.erasureCount != erasures else { return }
             next.examples = examples
             next.erasureCount = erasures
@@ -1931,6 +1938,7 @@ final class CompletionCoordinator {
     private func startOnDemand(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode) {
         if field?.id != snapshot.id { focusMoved(to: snapshot) }
         field = snapshot
+        replaceContextOfAnotherPage(for: snapshot)
         typedSinceRead = ""
         editedSinceRead = false
         hideAll()
@@ -2050,6 +2058,7 @@ final class CompletionCoordinator {
         clearPendingUndo()
         if field?.id != snapshot.id { focusMoved(to: snapshot) }
         field = snapshot
+        replaceContextOfAnotherPage(for: snapshot)
         lastTyping = nil
         hideAll()
         cancelGeneration()
