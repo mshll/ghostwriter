@@ -340,6 +340,27 @@ let englishParagraph = """
         #expect(breaks(slack: 16) * 4 <= breaks(slack: 0))
     }
 
+    /// The same words, longer than an anchor, come back all the time, so they do not tell where the cut is.
+    @Test(arguments: [". ", "\n", " "], [1, 2, 7]) func typingKeepsTheStartWhenTheTextRepeatsItself(separator: String, topics: Int) {
+        func phrases(_ numbers: ClosedRange<Int>) -> String {
+            numbers.map { "thank you for your message we have read it and will come back to you about topic \($0 % topics)" + separator }.joined()
+        }
+        var text = phrases(1...60)
+        var cut = fitEnd(text, budget: 350, slack: 96, grace: 64)
+        var changes = 0
+        var kept = 0
+        let typed = "now something else is written here and it goes on for a while" + separator + phrases(1...8)
+        for character in typed {
+            text.append(character)
+            let next = fitEnd(text, budget: 350, slack: 96, grace: 64, held: cut.start)
+            if !next.text.hasPrefix(cut.text) { changes += 1 }
+            kept = max(kept, tokens(next.text))
+            cut = next
+        }
+        #expect(changes <= tokens(typed) / 96)
+        #expect(kept <= 350 + 96 + 64)
+    }
+
     @Test func aCutPastItsSlackIsOutdatedButStaysUntilItsGraceIsUsed() {
         var text = sentences
         let first = fitEnd(text, grace: 10)

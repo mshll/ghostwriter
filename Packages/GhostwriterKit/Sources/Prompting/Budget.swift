@@ -87,7 +87,7 @@ struct SectionFitter {
             }
         }
         let kept = fit(text, budget: budget, keep: .end)
-        return EndCut(text: kept, start: kept.isEmpty ? .whole : .anchor(String(kept.prefix(Self.anchorLength))))
+        return EndCut(text: kept, start: kept.isEmpty ? .whole : .anchor(Self.anchor(of: kept, in: window)))
     }
 
     static let anchorLength = 64
@@ -95,6 +95,13 @@ struct SectionFitter {
     /// How many characters from the end `fitEnd` looks at. One more than it keeps, so longer text still counts as cut.
     static func reach(budget: Int, slack: Int, grace: Int) -> Int {
         max(0, budget + max(0, slack) + max(0, grace)) * maxCharactersPerToken + 1
+    }
+
+    /// The first characters of `kept`, enough of them that they do not also occur earlier in `window`.
+    private static func anchor(of kept: String, in window: Substring) -> String {
+        var length = anchorLength
+        while length < kept.count, Self.kept(window, from: String(kept.prefix(length)))?.count != kept.count { length *= 2 }
+        return String(kept.prefix(length))
     }
 
     private static func kept(_ window: Substring, from anchor: String) -> String? {
