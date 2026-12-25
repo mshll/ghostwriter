@@ -80,12 +80,7 @@ func simulateClocked(_ options: Options, set: URL, mode: EngineMode) async throw
     let columns = " rows   saved  useful  words  single    gaps  wait50 wait95    late  ready100    busy    bad   right   whole  flicker%  unit50 unit95"
     printGroups("lang", results, key: \.lang, columns: columns, line: line)
     printGroups("kind", results, key: { $0.midLine ? "midline" : "lineend" }, columns: columns, line: line)
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(results).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(results, to: options.json)
 }
 
 enum UnitCost {
@@ -122,7 +117,7 @@ private struct ClockedRow {
     }
 
     func run() async throws -> ClockedResult {
-        let target = Array(folded(row.truth ?? ""))
+        let target = Array(ShownSuggestion.normalized(row.truth ?? ""))
         var result = ClockedResult(
             id: row.id, lang: language(of: row), kind: row.kind, midLine: !(row.after ?? "").isEmpty, characters: target.count,
             keystrokes: 0, shown: 0, used: 0, shownReused: 0, busy: 0, elapsed: 0, units: 0, requests: 0
