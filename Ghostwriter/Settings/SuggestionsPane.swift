@@ -1,5 +1,4 @@
 import GWCore
-import IOKit.ps
 import SwiftUI
 
 struct SuggestionsPane: View {
@@ -106,7 +105,7 @@ private struct SuggestionPreview: View {
 
 private struct BatterySection: View {
     @Environment(Preferences.self) private var preferences
-    @State private var onBattery = PowerSource.isOnBattery
+    @State private var onBattery = PowerMonitor.isOnBattery
 
     var body: some View {
         @Bindable var preferences = preferences
@@ -121,16 +120,7 @@ private struct BatterySection: View {
                  ? "This Mac is on battery now, so these settings are active."
                  : "This Mac is plugged in. These settings apply when it runs on battery.")
         }
-        .onAppear { onBattery = PowerSource.isOnBattery }
-    }
-}
-
-private enum PowerSource {
-    static var isOnBattery: Bool {
-        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
-        else { return false }
-        return (type as String) == kIOPMBatteryPowerKey
+        .onAppear { onBattery = PowerMonitor.isOnBattery }
     }
 }
 
