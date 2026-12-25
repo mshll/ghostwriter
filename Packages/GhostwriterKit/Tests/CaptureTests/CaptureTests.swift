@@ -286,6 +286,29 @@ import Testing
     }
 }
 
+@Suite struct SameTextTests {
+    @Test func aSelectionOrAnyOtherTextIsNotTheSameText() {
+        let planned = FieldSnapshot(
+            id: FieldID(pid: 1, elementHash: 1), app: AppIdentity(bundleID: "test", name: "Test", pid: 1),
+            textBefore: "see you at teh ", textAfter: "keep this", caretRect: .zero, fieldFrame: .zero
+        )
+        var moved = planned
+        moved.caretRect = CGRect(x: 5, y: 5, width: 1, height: 20)
+        #expect(moved.hasSameText(as: planned))
+        var selected = planned
+        (selected.selectedText, selected.textAfter) = ("keep", " this")
+        var typed = planned
+        typed.textBefore += "x"
+        var changedAfter = planned
+        changedAfter.textAfter = "keep that"
+        var otherField = planned
+        otherField.id = FieldID(pid: 1, elementHash: 2)
+        for other in [selected, typed, changedAfter, otherField] {
+            #expect(!other.hasSameText(as: planned))
+        }
+    }
+}
+
 @Suite struct EmptyLineCaretTests {
     private let field = CGRect(x: 408, y: 832, width: 710, height: 76)
 

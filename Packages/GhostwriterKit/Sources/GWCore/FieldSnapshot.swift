@@ -139,6 +139,11 @@ public struct FieldSnapshot: Sendable, Hashable {
         self.cellWidth = cellWidth
     }
 
+    /// Whether an edit planned for `other` still fits: the same field with the same text, caret and selection.
+    public func hasSameText(as other: FieldSnapshot) -> Bool {
+        id == other.id && textBefore == other.textBefore && selectedText == other.selectedText && textAfter == other.textAfter
+    }
+
     public var isMidLine: Bool {
         guard let next = textAfter.first else { return false }
         return !next.isNewline
