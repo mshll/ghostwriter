@@ -115,6 +115,19 @@ func session(_ key: String, _ text: String, app: String = "com.apple.mail", lang
         #expect(try store.writingCount(bundleID: nil) == 0)
     }
 
+    @Test func importSkipsAppsErasedSinceItStarted() throws {
+        let store = try MemoryStore.inMemory()
+        let mark = store.erasureCount
+        let sessions = [session("a", topics[0], app: "com.apple.Notes"), session("b", topics[1], app: "com.apple.mail")]
+        try store.eraseWriting(bundleID: "com.apple.Notes")
+        #expect(try store.importSessions(sessions, unlessErasedSince: mark) == 1)
+        #expect(try store.writingCount(bundleID: "com.apple.Notes") == 0)
+        try store.eraseWriting(bundleID: nil)
+        #expect(try store.importSessions(sessions, unlessErasedSince: mark) == 0)
+        #expect(try store.writingCount(bundleID: nil) == 0)
+        #expect(try store.importSessions(sessions, unlessErasedSince: store.erasureCount) == 2)
+    }
+
     @Test func importCountsOnlySessionsThatSurviveTheCap() throws {
         let store = try MemoryStore.inMemory(retention: MemoryStore.Retention(maxSessions: 2))
         try store.upsertSession(session("mine-1", topics[0]))

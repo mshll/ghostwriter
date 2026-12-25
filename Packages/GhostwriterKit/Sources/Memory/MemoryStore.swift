@@ -133,15 +133,16 @@ public final class MemoryStore: Sendable {
         )
     }
 
-    /// Adds sessions whose keys are new and leaves existing ones untouched. Returns how many of them
-    /// are still stored after retention runs.
+    /// Adds sessions whose keys are new and leaves existing ones untouched. Skips those of an app whose writing was
+    /// erased after `erasureCount` was `count`. Returns how many are still stored after retention runs.
     @discardableResult
-    public func importSessions(_ sessions: [WritingSession]) throws -> Int {
+    public func importSessions(_ sessions: [WritingSession], unlessErasedSince count: Int? = nil) throws -> Int {
         let now = Date.now
         let recent = importable(sessions, now: now)
         let added = try writer.write { db in
             var added: [String] = []
             for session in recent {
+                if let count, state.withLock({ $0.wasErased(session.bundleID, since: count) }) { continue }
                 try db.execute(
                     sql: """
                         INSERT INTO writing_sessions

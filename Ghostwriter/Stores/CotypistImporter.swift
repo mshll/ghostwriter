@@ -48,10 +48,11 @@ final class CotypistImporter {
     func run() {
         guard phase != .importing else { return }
         phase = .importing
+        let erasures = memory?.erasureCount
         Task {
             do {
                 let data = try await Self.load(source)
-                phase = .finished(try await apply(data))
+                phase = .finished(try await apply(data, unlessErasedSince: erasures))
             } catch let error as CotypistError {
                 Self.log.error("Importing from Cotypist failed: \(String(describing: error), privacy: .public)")
                 phase = .failed(Self.message(for: error))
@@ -63,13 +64,13 @@ final class CotypistImporter {
     }
 
     /// Stores the writing first, so a failed save leaves settings and instructions untouched.
-    private func apply(_ data: CotypistData) async throws -> String {
+    private func apply(_ data: CotypistData, unlessErasedSince erasures: Int?) async throws -> String {
         var texts = 0
         let recording = preferences.recordWriting && memory != nil
         if recording, let memory {
             let switchedOff = Set(data.rules.filter { $0.recordWriting == false }.map(\.bundleID))
             let sessions = data.sessions.filter { !switchedOff.contains($0.bundleID) && mayRecord($0) }
-            texts = try await Self.store(sessions, in: memory)
+            texts = try await Self.store(sessions, in: memory, unlessErasedSince: erasures)
         }
         let rules = appRules.importRules(data.rules)
         var instructions = false
@@ -92,8 +93,10 @@ final class CotypistImporter {
         try source.load()
     }
 
-    @concurrent private static func store(_ sessions: [WritingSession], in memory: MemoryStore) async throws -> Int {
-        try Cotypist.store(sessions, in: memory)
+    @concurrent private static func store(
+        _ sessions: [WritingSession], in memory: MemoryStore, unlessErasedSince erasures: Int?
+    ) async throws -> Int {
+        try Cotypist.store(sessions, in: memory, unlessErasedSince: erasures)
     }
 
     private static func summary(texts: Int, rules: Int, instructions: Bool, skippedWriting: Bool) -> String {
