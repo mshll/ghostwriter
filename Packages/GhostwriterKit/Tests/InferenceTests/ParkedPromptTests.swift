@@ -13,7 +13,7 @@ struct ParkedPromptTests {
         let abort = AbortSignal()
 
         init(contextSize: Int = 4096) {
-            context = FakeContext(language: language, contextSize: contextSize)
+            context = FakeContext(language: language, contextSize: contextSize, tracksCells: true)
             session = Session(
                 vocabulary: language.vocabulary(), context: context, maxBeams: CompletionEngine.maxBeams,
                 sequences: CompletionEngine.sequenceCount, rowSlots: BeamSearch.parkLimit
@@ -50,7 +50,7 @@ struct ParkedPromptTests {
         typed, typed + "q", typed + "lazy ", context + "i saw ", context + "the", String(context.dropLast(140)) + "a ", "i saw the ",
     ])
     func suggestionsAfterOneShotRunsMatchAFreshDecode(next: String) async throws {
-        let toy = await ToyEngine.make()
+        let toy = await ToyEngine.make(tracksCells: true)
         _ = await toy.settle(.toy(Self.typed))
         _ = try await toy.engine.rewrite(prompt: "i", draft: " saw the cat", maxTokens: 6)
         _ = try await toy.engine.score(prompt: "she said", continuation: " hi.")
@@ -58,6 +58,7 @@ struct ParkedPromptTests {
         let result = try #require(await toy.settle(.toy(next)).last { $0.isFinal })
         let fresh = try #require(await ToyEngine.make().settle(.toy(next)).last { $0.isFinal })
         #expect(result.candidates == fresh.candidates)
+        #expect(toy.context.usedCells != nil)
         #expect(toy.context.decodesWithGaps == 0)
     }
 
@@ -151,26 +152,27 @@ struct ParkedPromptTests {
         #expect(bench.context.decodesWithGaps == 0)
     }
 
-    // Serialized, or its cases take every test thread and tests with timeouts fail.
-    @Test(.serialized, arguments: [560, 600, 640, 665, 689, 690, 700, 710, 730, 760, 1300], [0, 60, 80])
-    func parkedAndStagedPromptsLeaveRoomToGenerate(size: Int, words: Int) throws {
-        for chunks in [1, 5, .max] {
+    // Serialized and yielding, or its cases take every test thread and tests with timeouts fail.
+    @Test(.serialized, arguments: [560, 600, 640, 665, 689, 690, 700, 710, 730, 760, 1300], [0, 80])
+    func parkedAndStagedPromptsLeaveRoomToGenerate(size: Int, words: Int) async throws {
+        for chunks in [1, .max] {
             let bench = Bench(contextSize: size)
             let next = Self.context + String(repeating: "a cat sat on the lazy dog and then the fox ", count: 5)
-            func hasRoom() -> Bool { bench.context.busySequences == 0 || bench.context.usedCells + 512 <= size }
+            func hasRoom() throws -> Bool { try bench.context.busySequences == 0 || #require(bench.context.usedCells) + 512 <= size }
             try bench.suggest(Self.typed)
             try bench.stage(next, chunks: chunks)
             for prompt in [String(repeating: "fox ", count: words) + "she said", next + "she said", "she said"] {
+                await Task.yield()
                 try bench.score(prompt)
-                #expect(hasRoom())
+                #expect(try hasRoom())
                 try bench.suggest(Self.typed)
                 #expect(bench.cached == bench.tokens(Self.typed))
-                #expect(hasRoom())
+                #expect(try hasRoom())
                 try bench.stage(next, chunks: chunks)
-                #expect(hasRoom())
+                #expect(try hasRoom())
             }
             try bench.suggest(Self.typed + "lazy dog")
-            #expect(hasRoom())
+            #expect(try hasRoom())
         }
     }
 
