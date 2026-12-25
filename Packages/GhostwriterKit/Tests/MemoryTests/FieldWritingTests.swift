@@ -34,6 +34,29 @@ private func shared(_ length: Int) -> String {
         #expect(writing.excerpt(of: reply) == reply)
     }
 
+    @Test func textTypedWhileRecordingWasOffIsNeverStored() {
+        var writing = FieldWriting(baseline: "")
+        writing.typedUnrecorded()
+        writing.refocused()
+        writing.typed(reply.count)
+        #expect(writing.excerpt(of: draft + " " + reply) == nil)
+        #expect(writing.excerpt(of: draft + "\n" + reply) == nil)
+        writing.emptied(from: draft + " " + reply, to: "", keepsMessage: true)
+        writing.typed(otherReply.count)
+        #expect(writing.excerpt(of: otherReply) == otherReply)
+    }
+
+    @Test func messagesSentBeforeRecordingWasOffAreNotStoredAgain() {
+        var writing = FieldWriting(baseline: "")
+        writing.typed(reply.count)
+        writing.emptied(from: reply, to: "", keepsMessage: true)
+        writing.typedUnrecorded()
+        #expect(writing.excerpt(of: draft) == nil)
+        writing.emptied(from: draft, to: "", keepsMessage: true)
+        writing.typed(otherReply.count)
+        #expect(writing.excerpt(of: otherReply) == otherReply)
+    }
+
     @Test func mostlyInsertedTextIsNotStored() {
         var writing = FieldWriting(baseline: "")
         var text = ""

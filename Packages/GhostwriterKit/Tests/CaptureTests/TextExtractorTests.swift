@@ -32,4 +32,14 @@ import Testing
         #expect(TextExtractor.valueRange(of: CFRange(location: 3, length: 0), indexed: "abd", in: "abc") == nil)
         #expect(TextExtractor.valueRange(of: CFRange(location: 3, length: 0), indexed: "ab", in: "abc") == nil)
     }
+
+    @Test(arguments: [(FieldReader.selectionLimit, false), (FieldReader.selectionLimit + 1, true)])
+    func selectionTooLongToReadIsReported(length: Int, isOmitted: Bool) {
+        let value = String(repeating: "a", count: length) as NSString
+        let text = TextExtractor.slice(
+            value, offset: 0, selection: CFRange(location: 0, length: length), total: length, path: .value
+        )
+        #expect(text.selectionIsOmitted == isOmitted)
+        #expect(text.selected.isEmpty == isOmitted)
+    }
 }

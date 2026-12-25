@@ -14,6 +14,7 @@ struct ExtractedText {
     var totalLength: Int
     var beforeIsCut: Bool
     var afterIsCut: Bool
+    var selectionIsOmitted: Bool
     var path: ReadDiagnostics.TextPath
     var location: Location
 
@@ -136,6 +137,7 @@ enum TextExtractor {
             totalLength: total ?? before.length + selected.length + after.length,
             beforeIsCut: beforeStart > 0 || start.isCut,
             afterIsCut: afterLength < after.length || end.isCut,
+            selectionIsOmitted: !copiesSelection || selected.length > FieldReader.selectionLimit,
             path: .textMarker,
             location: .markers(selectionStart: selectionStart, selectionEnd: selectionEnd)
         )
@@ -178,12 +180,13 @@ enum TextExtractor {
             totalLength: count,
             beforeIsCut: start > 0,
             afterIsCut: end < count,
+            selectionIsOmitted: true,
             path: .stringForRange,
             location: .range(selection)
         )
     }
 
-    private static func slice(
+    static func slice(
         _ text: NSString, offset: Int, selection: CFRange, total: Int, path: ReadDiagnostics.TextPath
     ) -> ExtractedText {
         let selectionEnd = selection.location + selection.length
@@ -201,6 +204,7 @@ enum TextExtractor {
             totalLength: total,
             beforeIsCut: beforeStart > 0,
             afterIsCut: afterEnd < total,
+            selectionIsOmitted: selection.length > FieldReader.selectionLimit,
             path: path,
             location: .range(selection)
         )

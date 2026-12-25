@@ -301,6 +301,7 @@ struct FieldReader {
         )
         snapshot.textBeforeIsCut = text.beforeIsCut
         snapshot.textAfterIsCut = text.afterIsCut
+        snapshot.selectionIsOmitted = text.selectionIsOmitted
         snapshot.wrapsLines = context.role != kAXTextFieldRole && context.role != kAXComboBoxRole
         return .field(snapshot)
     }

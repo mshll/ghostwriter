@@ -201,6 +201,23 @@ import Testing
         #expect(KeyEvent.kind(keyCode: UInt16(kVK_ANSI_E), modifiers: .option, characters: "") == .other)
     }
 
+    @Test func pastesAreTold() {
+        func isPaste(_ keyCode: Int, _ modifiers: NSEvent.ModifierFlags, _ characters: String) -> Bool {
+            let kind = KeyEvent.kind(keyCode: UInt16(keyCode), modifiers: modifiers, characters: characters)
+            return KeyEvent(kind: kind, keyCode: UInt16(keyCode), modifiers: modifiers.rawValue, characters: characters).isPaste
+        }
+        #expect(isPaste(kVK_ANSI_V, .command, "v"))
+        #expect(isPaste(kVK_ANSI_V, [.command, .shift], "V"))
+        #expect(isPaste(kVK_ANSI_V, [.command, .shift, .option], "◊"))
+        #expect(isPaste(kVK_ANSI_V, .command, "ر"))
+        #expect(isPaste(kVK_ANSI_V, .command, "\u{16}"))
+        #expect(isPaste(kVK_ANSI_Period, .command, "v"))
+        #expect(!isPaste(kVK_ANSI_V, .command, "k"))
+        #expect(!isPaste(kVK_ANSI_C, .command, "c"))
+        #expect(!isPaste(kVK_ANSI_V, .control, "\u{16}"))
+        #expect(!isPaste(kVK_ANSI_V, [], "v"))
+    }
+
     @Test func eventsWithTheMarkerAreIgnored() throws {
         let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_A), keyDown: true))
         let units: [UniChar] = Array("a".utf16)

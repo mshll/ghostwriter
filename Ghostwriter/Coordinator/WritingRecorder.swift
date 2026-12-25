@@ -5,10 +5,14 @@ import Prompting
 import os
 
 final class WritingRecorder {
+    private struct Session {
+        var key = UUID().uuidString
+        let bundleID: String
+    }
+
     private struct Field {
         var state: FieldWriting
         var used: Date
-        let bundleID: String
     }
 
     nonisolated private static let log = Logger.gw("WritingRecorder")
@@ -22,8 +26,12 @@ final class WritingRecorder {
     private(set) var key = ""
     /// One session per field for the app's lifetime, so returning to a field continues its session
     /// instead of storing a near-copy that would come back as an example of itself.
-    private var keys: [FieldID: String] = [:]
+    private var sessions: [FieldID: Session] = [:]
     private var writing: [FieldID: Field] = [:]
+    /// Fields whose text is not to be stored, and apps the user wrote in while their fields were not followed, where
+    /// that goes for every field. It ends for a field once it is seen empty.
+    private var leftOut: Set<FieldID> = []
+    private var unfollowedApps: Set<pid_t> = []
     private var latest: FieldSnapshot?
     private var saved: (text: String, sends: Int)?
     private var lastSave = Date.distantPast
@@ -37,26 +45,31 @@ final class WritingRecorder {
 
     func begin(_ snapshot: FieldSnapshot) {
         finish()
-        key = keys[snapshot.id] ?? UUID().uuidString
-        keys[snapshot.id] = key
+        let session = sessions[snapshot.id] ?? Session(bundleID: snapshot.app.bundleID)
+        sessions[snapshot.id] = session
+        key = session.key
+        latest = snapshot
         if writing[snapshot.id] == nil {
-            writing[snapshot.id] = Field(state: FieldWriting(baseline: Self.text(of: snapshot)), used: .now, bundleID: snapshot.app.bundleID)
+            writing[snapshot.id] = Field(state: FieldWriting(baseline: Self.text(of: snapshot)), used: .now)
+            if leftOut.contains(snapshot.id) || unfollowedApps.contains(snapshot.id.pid) { leaveOut(snapshot.id) }
             forgetOldestField()
         } else {
             writing[snapshot.id]?.state.refocused()
             writing[snapshot.id]?.used = .now
         }
-        latest = snapshot
+        resumeIfEmpty(snapshot)
     }
 
     func update(_ snapshot: FieldSnapshot) {
         guard let previous = latest, previous.id == snapshot.id else { return }
         forgetErasedWriting()
         latest = snapshot
-        if Self.isBlank(snapshot), !Self.isBlank(previous) {
+        if !isAllowed(snapshot), Self.text(of: snapshot) != Self.text(of: previous) { leaveOut(snapshot.id) }
+        if Self.isEmpty(snapshot), !Self.isEmpty(previous) {
             writing[snapshot.id]?.state.emptied(
                 from: Self.text(of: previous), to: Self.text(of: snapshot), keepsMessage: isAllowed(previous)
             )
+            leftOut.remove(snapshot.id)
         }
         if Date.now.timeIntervalSince(lastSave) > Self.saveInterval {
             save()
@@ -64,8 +77,38 @@ final class WritingRecorder {
     }
 
     func typed(_ count: Int) {
-        guard let id = latest?.id else { return }
-        writing[id]?.state.typed(count)
+        guard let latest else { return }
+        if isAllowed(latest) {
+            writing[latest.id]?.state.typed(count)
+        } else {
+            leaveOut(latest.id)
+        }
+    }
+
+    /// The user wrote in an app whose fields are not followed, so any of its fields may hold that text later.
+    func wroteUnfollowed(in pid: pid_t) {
+        unfollowedApps.insert(pid)
+        writing.keys.filter { $0.pid == pid }.forEach(leaveOut)
+    }
+
+    /// What was saved from the field before stays as it is: a later save gets a session of its own.
+    private func leaveOut(_ id: FieldID) {
+        leftOut.insert(id)
+        guard id == latest?.id else {
+            writing[id] = nil
+            sessions[id]?.key = UUID().uuidString
+            return
+        }
+        guard writing[id]?.state.holdsUnrecordedText == false else { return }
+        writing[id]?.state.typedUnrecorded()
+        key = UUID().uuidString
+        sessions[id]?.key = key
+        saved = nil
+    }
+
+    private func resumeIfEmpty(_ snapshot: FieldSnapshot) {
+        guard Self.isEmpty(snapshot), leftOut.remove(snapshot.id) != nil else { return }
+        writing[snapshot.id]?.state = FieldWriting(baseline: Self.text(of: snapshot))
     }
 
     func inserted(_ text: String, into field: FieldID, after textBefore: String) {
@@ -74,28 +117,20 @@ final class WritingRecorder {
 
     func finish() {
         save()
-        if let id = latest?.id, writing[id]?.state.hasTyped == false {
+        if let id = latest?.id, let state = writing[id]?.state, !state.hasTyped || state.holdsUnrecordedText {
             writing[id] = nil
         }
         latest = nil
     }
 
-    /// Forgets fields whose writing was erased. The current field starts again from its text at that point,
-    /// so only what is written after the erase is saved.
+    /// Fields whose writing was erased still show it, so nothing more is saved from them until they are emptied.
     private func forgetErasedWriting() {
         guard let memory else { return }
         let count = memory.erasureCount
         guard count != erasures else { return }
-        for (id, field) in writing where memory.wasErased(field.bundleID, since: erasures) {
-            writing[id] = nil
-            keys[id] = nil
-        }
+        for (id, session) in sessions where memory.wasErased(session.bundleID, since: erasures) { leaveOut(id) }
         erasures = count
-        guard let latest, writing[latest.id] == nil else { return }
-        key = UUID().uuidString
-        keys[latest.id] = key
-        writing[latest.id] = Field(state: FieldWriting(baseline: Self.text(of: latest)), used: .now, bundleID: latest.app.bundleID)
-        saved = nil
+        if let latest { resumeIfEmpty(latest) }
     }
 
     private func forgetOldestField() {
@@ -139,9 +174,8 @@ final class WritingRecorder {
         }
     }
 
-    private static func isBlank(_ snapshot: FieldSnapshot) -> Bool {
-        FieldWriting.isBlank(snapshot.textBefore) && FieldWriting.isBlank(snapshot.selectedText)
-            && FieldWriting.isBlank(snapshot.textAfter)
+    private static func isEmpty(_ snapshot: FieldSnapshot) -> Bool {
+        snapshot.showsWholeText && FieldWriting.isBlank(text(of: snapshot))
     }
 
     private static func text(of snapshot: FieldSnapshot) -> String {

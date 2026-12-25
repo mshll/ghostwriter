@@ -33,6 +33,7 @@ public struct FieldWriting: Sendable {
     private var typedSinceFocus = 0
     private var insertionRuns: [[Insertion]] = []
     private var lastWasInsertion = false
+    public private(set) var holdsUnrecordedText = false
 
     public init(baseline: String) {
         self.baseline = baseline
@@ -49,6 +50,13 @@ public struct FieldWriting: Sendable {
         typedInMessage += count
         typedSinceFocus += count
         lastWasInsertion = false
+    }
+
+    /// The user wrote while recording was off. Nothing in the field is stored from then on until it is emptied, since
+    /// that text can share a line with what the user types later. Forgets the messages sent before.
+    public mutating func typedUnrecorded() {
+        self = FieldWriting(baseline: "")
+        holdsUnrecordedText = true
     }
 
     /// `textBefore` is the field's text before the caret where `text` went in.
@@ -77,6 +85,7 @@ public struct FieldWriting: Sendable {
         insertionRuns = []
         typedInMessage = 0
         lastWasInsertion = false
+        holdsUnrecordedText = false
     }
 
     public static func isBlank(_ text: some StringProtocol) -> Bool {
@@ -101,9 +110,10 @@ public struct FieldWriting: Sendable {
         return excerpt.count >= Self.minimumLength ? excerpt : nil
     }
 
-    /// What the user wrote in `text` since the field was last emptied: empty when they typed fewer than
-    /// `minimumTyped` characters and fewer than it holds, nil when an insertion cannot be located.
+    /// What the user wrote in `text` since the field was last emptied: empty when they typed while recording was off,
+    /// or fewer than `minimumTyped` characters and fewer than it holds; nil when an insertion cannot be located.
     private func message(of text: String) -> String? {
+        guard !holdsUnrecordedText else { return "" }
         let region = Self.changedRegion(from: baseline, to: text)
         guard let inserted = insertedRanges(in: text, region: region) else { return nil }
         let message = Self.droppingQuotedLines(Self.removing(inserted, from: text, in: region))
