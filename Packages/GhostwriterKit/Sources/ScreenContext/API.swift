@@ -24,7 +24,9 @@ public actor ScreenContextProvider {
         var axChunks: [TextChunk] = []
         var window: WindowKey
         var windowFrame: CGRect = .zero
-        /// What the window showed while it was read, which can differ from the page in the snapshot.
+        /// The title is the one the window had while it was read; the address is the one of the request. When the window
+        /// goes to a page with the same title after the snapshot, no request for that page comes and the field keeps
+        /// focus during the read, the text stays under the first page's address.
         var page: WindowPage
         var fetchedAt = ContinuousClock.now
     }
@@ -52,26 +54,26 @@ public actor ScreenContextProvider {
     private var ocrSlot = OCRSlot()
     private var summary: String?
     private let scanWindow: @Sendable (_ snapshot: FieldSnapshot, _ fieldText: String) async -> AXWindowScan?
-    private let currentPage: @Sendable (_ pid: pid_t, _ readsAddress: Bool) async -> WindowPage
+    private let windowTitle: @Sendable (pid_t) async -> String?
 
     public init() {
         self.init(
             scanWindow: { snapshot, fieldText in
                 await AXWindowReader.scan(
                     pid: snapshot.app.pid, caret: ScreenText.caretAnchor(snapshot),
-                    field: snapshot.fieldFrame, fieldText: fieldText, readsAddress: snapshot.url != nil
+                    field: snapshot.fieldFrame, fieldText: fieldText
                 )
             },
-            currentPage: { await AXWindowReader.page(of: $0, readsAddress: $1) }
+            windowTitle: { await AXWindowReader.focusedWindowTitle(of: $0) }
         )
     }
 
     init(
         scanWindow: @escaping @Sendable (_ snapshot: FieldSnapshot, _ fieldText: String) async -> AXWindowScan?,
-        currentPage: @escaping @Sendable (_ pid: pid_t, _ readsAddress: Bool) async -> WindowPage
+        windowTitle: @escaping @Sendable (pid_t) async -> String?
     ) {
         self.scanWindow = scanWindow
-        self.currentPage = currentPage
+        self.windowTitle = windowTitle
     }
 
     public func text(for snapshot: FieldSnapshot, options: ScreenContextOptions) async -> String? {
@@ -93,7 +95,13 @@ public actor ScreenContextProvider {
             }
             return cached
         }
-        return await (running ?? startScan(snapshot, options, turn: turn)).value
+        let entry = await (running ?? startScan(snapshot, options, turn: turn)).value
+        // The field lost focus during the read, so the window may have shown another page by then.
+        if Task.isCancelled, turns[snapshot.id]?.number == turn {
+            cache[snapshot.id] = nil
+            turns[snapshot.id] = nil
+        }
+        return entry
     }
 
     private func turn(of field: FieldID, showing page: WindowPage) -> Int {
@@ -112,14 +120,13 @@ public actor ScreenContextProvider {
     public func textAfterOCR(for snapshot: FieldSnapshot, options: ScreenContextOptions) async -> String? {
         guard options.allowOCR, let window = cache[snapshot.id]?.window else { return nil }
         if let pending = pendingOCR[window] { await pending.task.value }
-        guard turns[snapshot.id]?.page.isSame(as: WindowPage(snapshot)) == true, let entry = cache[snapshot.id],
-              let chunks = ocrChunks(for: snapshot, entry, options) else { return nil }
+        guard let entry = cache[snapshot.id], let chunks = ocrChunks(for: snapshot, entry, options) else { return nil }
         return ScreenText.render(chunks, for: snapshot, maxCharacters: options.maxCharacters)
     }
 
     private func ocrChunks(for snapshot: FieldSnapshot, _ entry: Entry, _ options: ScreenContextOptions) -> [TextChunk]? {
         guard options.allowOCR, let chunks = windowReads.chunks(
-            of: entry.window, showing: entry.page, outside: snapshot.fieldFrame, at: .now,
+            of: entry.window, showing: WindowPage(snapshot), outside: snapshot.fieldFrame, at: .now,
             since: options.refresh ? entry.fetchedAt : nil
         ), characters(chunks) > characters(entry.axChunks) else { return nil }
         return chunks
@@ -133,17 +140,17 @@ public actor ScreenContextProvider {
         guard window.pid != getpid(), let scan = await AXWindowReader.scan(window) else { return nil }
         let limit = RecentWindow.maxCharacters
         var source = "ax"
-        var text = RecentWindowText.render(scan.chunks, title: scan.page.title, appName: appName, maxCharacters: limit)
+        var text = RecentWindowText.render(scan.chunks, title: scan.title, appName: appName, maxCharacters: limit)
         let key = WindowKey(pid: window.pid, frame: scan.windowFrame)
         if text == nil, let chunks = ([nil] + scan.urls).lazy.compactMap({ [windowReads] url in
-            windowReads.chunks(of: key, showing: WindowPage(title: scan.page.title, url: url), outside: .zero, at: .now)
+            windowReads.chunks(of: key, showing: WindowPage(title: scan.title, url: url), outside: .zero, at: .now)
         }).first {
             source = "earlier ocr"
-            text = RecentWindowText.render(chunks, title: scan.page.title, appName: appName, maxCharacters: limit)
+            text = RecentWindowText.render(chunks, title: scan.title, appName: appName, maxCharacters: limit)
         }
         let summary = "left window: \(scan.nodesVisited) nodes, \(String(format: "%.1f", scan.elapsedMs)) ms, "
             + "\(text?.count ?? 0) chars from \(source)\(scan.hitBudget ? ", budget hit" : "")"
-        return WindowCapture(title: scan.page.title, urls: scan.urls, text: text, summary: summary)
+        return WindowCapture(title: scan.title, urls: scan.urls, text: text, summary: summary)
     }
 
     public static func ocrText(
@@ -166,11 +173,10 @@ public actor ScreenContextProvider {
         let key = snapshot.id
         let fieldText = snapshot.textBefore + snapshot.selectedText + snapshot.textAfter
         let scan = await scanWindow(snapshot, fieldText)
-        let page = scan?.page ?? WindowPage(), after = scan?.pageAfter ?? WindowPage()
+        let page = WindowPage(title: scan?.title, url: snapshot.url), after = WindowPage(title: scan?.titleAfter)
         let isOvertaken = turns[key]?.number != turn
         if !isOvertaken { scans[key] = nil }
-        if isOvertaken || page.contradicts(after) {
-            if !isOvertaken { cache[key] = nil }
+        if isOvertaken || (page.title != nil && after.title != nil && !page.hasSameTitle(as: after)) {
             note("ax: dropped, the window changed its page")
             return Entry(window: WindowKey(pid: snapshot.app.pid, frame: .zero), page: page)
         }
@@ -197,9 +203,8 @@ public actor ScreenContextProvider {
 
         cache = cache.filter { now - $0.value.fetchedAt < Self.entryLifetime }
         ocrBackoff = ocrBackoff.filter { now - $0.value.retryAt < Self.entryLifetime }
-        // A page that could not be read again may have changed, so that text serves this request only. An older entry
-        // goes too, as `textAfterOCR` would take it for the text of this request.
-        cache[key] = page.isSame(as: after) ? entry : nil
+        // A title that could not be read again says nothing about the page, so that text serves this request only.
+        if page.hasSameTitle(as: after) { cache[key] = entry }
         turns = turns.filter { $0.key == key || cache[$0.key] != nil || scans[$0.key] != nil }
         return entry
     }
@@ -233,8 +238,8 @@ public actor ScreenContextProvider {
 
     /// Drops the text when the window changed its page since `entry` was read, as the screenshot may show the new one.
     func storeRecognized(_ chunks: [TextChunk], of entry: Entry, in field: FieldID, turn: Int) async {
-        let page = await currentPage(entry.window.pid, entry.page.url != nil)
-        guard turns[field]?.number == turn, page.isSame(as: entry.page) else {
+        let title = await windowTitle(entry.window.pid)
+        guard turns[field]?.number == turn, WindowPage(title: title).hasSameTitle(as: entry.page) else {
             return note("ocr: dropped, the window changed its page")
         }
         windowReads.store(chunks, of: entry.window, showing: entry.page, at: .now)

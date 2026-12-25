@@ -8,9 +8,9 @@ struct AXWindowScan: Sendable {
     var nodesVisited: Int
     var elapsedMs: Double
     var hitBudget: Bool
-    var page = WindowPage()
-    /// The page once the text was read. Another one means the window changed its page meanwhile.
-    var pageAfter = WindowPage()
+    var title: String?
+    /// The title once the text was read. Another one means the window changed its page meanwhile.
+    var titleAfter: String?
     var urls: [URL] = []
 }
 
@@ -29,14 +29,12 @@ enum AXWindowReader {
     )
 
     static func scan(
-        pid: pid_t, caret: CGRect, field: CGRect, fieldText: String, readsAddress: Bool,
-        budget: AXScanBudget = AXScanBudget()
+        pid: pid_t, caret: CGRect, field: CGRect, fieldText: String, budget: AXScanBudget = AXScanBudget()
     ) async -> AXWindowScan? {
         await withCheckedContinuation { continuation in
             queue.async {
                 var walker = Walker(
-                    pid: pid, start: nil, caret: caret, field: field, fieldText: fieldText,
-                    readsAddress: readsAddress, budget: budget
+                    pid: pid, start: nil, caret: caret, field: field, fieldText: fieldText, budget: budget
                 )
                 continuation.resume(returning: walker.run())
             }
@@ -48,29 +46,22 @@ enum AXWindowReader {
         await withCheckedContinuation { continuation in
             leftWindowQueue.async {
                 var walker = Walker(
-                    pid: window.pid, start: window.element, caret: nil, field: .zero, fieldText: "",
-                    readsAddress: false, budget: budget
+                    pid: window.pid, start: window.element, caret: nil, field: .zero, fieldText: "", budget: budget
                 )
                 continuation.resume(returning: walker.run())
             }
         }
     }
 
-    static func page(of pid: pid_t, readsAddress: Bool) async -> WindowPage {
+    static func focusedWindowTitle(of pid: pid_t) async -> String? {
         await withCheckedContinuation { continuation in
             queue.async {
-                let budget = AXScanBudget()
-                let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(budget.seconds * 1e9)
+                let timeout = AXScanBudget().messagingTimeout
                 let app = AXUIElementCreateApplication(pid)
-                AXUIElementSetMessagingTimeout(app, budget.messagingTimeout)
-                let page = focusedWindow(of: app, timeout: budget.messagingTimeout).map { window, element in
-                    AXUIElementSetMessagingTimeout(window, budget.messagingTimeout)
-                    return PageReader(
-                        window: window, field: element, readsAddress: readsAddress,
-                        timeout: budget.messagingTimeout, deadline: deadline
-                    ).read()
-                }
-                continuation.resume(returning: page ?? WindowPage())
+                AXUIElementSetMessagingTimeout(app, timeout)
+                let window = focusedWindow(of: app, timeout: timeout)?.window
+                if let window { AXUIElementSetMessagingTimeout(window, timeout) }
+                continuation.resume(returning: window.flatMap { copyString($0, kAXTitleAttribute) })
             }
         }
     }
@@ -131,21 +122,16 @@ private struct Walker {
     let anchorsAtTop: Bool
     let field: CGRect
     let fieldText: String
-    let readsAddress: Bool
     let budget: AXScanBudget
     let attributes = attributeNames as CFArray
 
-    init(
-        pid: pid_t, start: AXUIElement?, caret: CGRect?, field: CGRect, fieldText: String, readsAddress: Bool,
-        budget: AXScanBudget
-    ) {
+    init(pid: pid_t, start: AXUIElement?, caret: CGRect?, field: CGRect, fieldText: String, budget: AXScanBudget) {
         self.pid = pid
         self.start = start
         self.caret = caret ?? .zero
         anchorsAtTop = caret == nil
         self.field = field
         self.fieldText = fieldText.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.readsAddress = readsAddress
         self.budget = budget
     }
 
@@ -165,10 +151,7 @@ private struct Walker {
         }
         AXUIElementSetMessagingTimeout(window, budget.messagingTimeout)
         let windowFrame = frame(of: window) ?? .zero
-        let pageReader = PageReader(
-            window: window, field: focused, readsAddress: readsAddress, timeout: budget.messagingTimeout, deadline: deadline
-        )
-        let page = pageReader.read()
+        let title = copyString(window, kAXTitleAttribute)
         var urls: [URL] = []
         if anchorsAtTop {
             caret = CGRect(x: windowFrame.minX, y: windowFrame.minY, width: max(windowFrame.width, 1), height: 1)
@@ -248,8 +231,8 @@ private struct Walker {
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return AXWindowScan(
             windowFrame: windowFrame, chunks: paragraphs(from: fragments),
-            nodesVisited: visited, elapsedMs: elapsed, hitBudget: hitBudget, page: page,
-            pageAfter: pageReader.read(), urls: urls
+            nodesVisited: visited, elapsedMs: elapsed, hitBudget: hitBudget, title: title,
+            titleAfter: copyString(window, kAXTitleAttribute), urls: urls
         )
     }
 
@@ -344,39 +327,6 @@ private struct Walker {
     private func frame(of element: AXUIElement) -> CGRect? {
         guard let info = read(element) else { return nil }
         return info.frame
-    }
-}
-
-/// Reads the title and address the way `Capture` does for the field: the address of the outermost web page around the
-/// field, or else the window's document.
-private struct PageReader {
-    private static let maxDepth = 40
-
-    let window: AXUIElement
-    let readsAddress: Bool
-    private var webArea: AXUIElement?
-
-    init(window: AXUIElement, field: AXUIElement?, readsAddress: Bool, timeout: Float, deadline: UInt64) {
-        self.window = window
-        self.readsAddress = readsAddress
-        guard readsAddress else { return }
-        var current = field
-        for depth in 0...Self.maxDepth {
-            guard let element = current, DispatchTime.now().uptimeNanoseconds <= deadline else { return }
-            AXUIElementSetMessagingTimeout(element, timeout)
-            let role = copyString(element, kAXRoleAttribute)
-            if role == webAreaRole {
-                webArea = element
-                if depth == 0 { return }
-            }
-            if role == nil || role == kAXWindowRole { return }
-            current = copyElement(element, kAXParentAttribute)
-        }
-    }
-
-    func read() -> WindowPage {
-        let url = readsAddress ? webArea.flatMap { copyURL($0, kAXURLAttribute) } ?? copyURL(window, kAXDocumentAttribute) : nil
-        return WindowPage(title: copyString(window, kAXTitleAttribute), url: url)
     }
 }
 

@@ -2136,9 +2136,10 @@ final class CompletionCoordinator {
         markChanged(correction.changedWords, filled: true, in: after)
     }
 
-    /// The field as it reads now, or nil when its text or selection changed or the proofread was cancelled.
+    /// The field as it reads now, or nil when its text, selection or page changed or the proofread was cancelled.
     private func unchanged(_ snapshot: FieldSnapshot) async -> FieldSnapshot? {
-        guard let latest = await tracker.snapshot(), !Task.isCancelled, latest.hasSameText(as: snapshot) else {
+        guard let latest = await tracker.snapshot(), !Task.isCancelled, latest.hasSameText(as: snapshot),
+              WindowPage(latest).isSame(as: WindowPage(snapshot)) else {
             Self.log.info("Proofread skipped: the field changed")
             hideNotice()
             return nil
