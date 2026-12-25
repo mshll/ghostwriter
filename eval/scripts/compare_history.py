@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare_context import GW_EVAL, bootstrap  # noqa: E402
+from compare_context import GW_EVAL, bootstrap, bpc, saved, useful  # noqa: E402
 
 CONFIGS = {
     "baseline": [],
@@ -70,19 +70,6 @@ def load(path: Path) -> dict[str, dict]:
         return {}
     data = json.loads(path.read_text())
     return {row["id"]: row for row in (data["rows"] if isinstance(data, dict) else data)}
-
-
-def bpc(rows: dict, ids: list[str]) -> float:
-    return sum(rows[i]["bits"] for i in ids) / sum(rows[i]["characters"] for i in ids)
-
-
-def saved(rows: dict, ids: list[str]) -> float:
-    return 1 - sum(rows[i]["keystrokes"] for i in ids) / sum(rows[i]["characters"] for i in ids)
-
-
-def useful(rows: dict, ids: list[str]) -> float:
-    shown = sum(rows[i]["shown"] for i in ids)
-    return sum(rows[i]["used"] for i in ids) / shown if shown else 0
 
 
 def next_word(rows: dict, ids: list[str]) -> float:

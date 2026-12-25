@@ -52,7 +52,7 @@ SWAPS = {
     "de": {"dass": "das", "das": "dass", "seid": "seit", "seit": "seid", "wieder": "wider", "ihr": "Ihr",
            "wird": "wirt", "man": "mann"},
     "es": {"está": "esta", "esta": "está", "más": "mas", "él": "el", "sé": "se", "tú": "tu", "qué": "que",
-           "porque": "por que", "haber": "a ver", "hay": "ahí", "ahí": "hay"},
+           "hay": "ahí", "ahí": "hay"},
     "ar": {"إن": "ان", "أن": "ان", "إلى": "الى", "على": "علي", "هذه": "هذة", "التي": "اللتي"},
 }
 HAVE_BEFORE = re.compile(r"\b(should|could|would|must|might)\s+$", re.IGNORECASE)
@@ -126,7 +126,7 @@ def grammar_candidates(text, lang):
             following = text[words[index + 1][0] : words[index + 1][1]]
             starts_vowel = following[:1].lower() in "aeiou"
             swap = swap if (word == "a") != starts_vowel else None
-        if swap and " " not in swap:
+        if swap:
             found.append((start, end, swap, "homophone"))
         if lang in ("fr", "es", "de"):
             plain = word.translate(ACCENTS)
