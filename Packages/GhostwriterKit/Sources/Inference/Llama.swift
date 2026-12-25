@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import GWCore
 import llama
@@ -73,6 +74,26 @@ final class LlamaModel: @unchecked Sendable {
     }
 
     deinit { llama_model_free(pointer) }
+
+    /// Loads the model and, on a second thread, the weights-free copy its tokenizer keeps. Blocks until both are
+    /// done, so when one fails the other is freed before this throws.
+    static func loadWithVocabulary(url: URL, gpuLayers: Int) throws -> (LlamaModel, LlamaVocabulary) {
+        let model = Mutex<Result<LlamaModel, any Error>?>(nil)
+        let vocabulary = Mutex<Result<LlamaVocabulary, any Error>?>(nil)
+        DispatchQueue.concurrentPerform(iterations: 2) { part in
+            if part == 0 {
+                let loaded = Result { try LlamaModel(url: url, gpuLayers: gpuLayers) }
+                model.withLock { $0 = loaded }
+            } else {
+                let loaded = Result { LlamaVocabulary(model: try LlamaModel(url: url, gpuLayers: 0, vocabularyOnly: true)) }
+                vocabulary.withLock { $0 = loaded }
+            }
+        }
+        guard let model = try model.withLock({ $0 })?.get(), let vocabulary = try vocabulary.withLock({ $0 })?.get() else {
+            throw InferenceError.modelLoadFailed(url.lastPathComponent)
+        }
+        return (model, vocabulary)
+    }
 
     func metadata(_ key: String) -> String? {
         var buffer = [CChar](repeating: 0, count: 256)
