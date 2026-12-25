@@ -10,6 +10,8 @@ public final class MemoryStore: Sendable {
         var maxSessions = 5_000
         var maxEventAge: TimeInterval = 400 * 24 * 3_600
         var interval: TimeInterval = 3_600
+        /// A purge of more than this share of the writing rebuilds the full-text index.
+        var rebuildShare = 0.005
     }
 
     struct State {
@@ -156,25 +158,24 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    /// Deletes the writing, then rebuilds the full-text index, compacts the file and empties the
+    /// Deletes the writing and rebuilds the full-text index, then compacts the file and empties the
     /// write-ahead log, so no erased words remain in the database files.
     public func eraseWriting(bundleID: String?) throws {
         let removed = try writer.write { db in
-            if let bundleID {
-                try db.execute(sql: "DELETE FROM writing_sessions WHERE bundleID = ?", arguments: [bundleID])
-            } else {
-                try db.execute(sql: "DELETE FROM writing_sessions")
+            let removed = try WritingIndex.rebuild(db) {
+                if let bundleID {
+                    try db.execute(sql: "DELETE FROM writing_sessions WHERE bundleID = ?", arguments: [bundleID])
+                } else {
+                    try db.execute(sql: "DELETE FROM writing_sessions")
+                }
+                return db.changesCount
             }
-            let removed = db.changesCount
-            try db.execute(sql: "INSERT INTO writing_sessions_ft(writing_sessions_ft) VALUES('rebuild')")
             state.withLock { $0.erasures.append(bundleID) }
             return removed
         }
         state.withLock { $0.writingChanged() }
         try writer.vacuum()
-        try writer.barrierWriteWithoutTransaction { db in
-            _ = try db.checkpoint(.truncate)
-        }
+        try emptyLog()
         Self.log.info("Erased \(removed) writing sessions")
     }
 
@@ -198,33 +199,58 @@ public final class MemoryStore: Sendable {
                 sql: "DELETE FROM suggestion_counts WHERE day < ?",
                 arguments: [dayKey(now.addingTimeInterval(-retention.maxEventAge))]
             )
-            try db.execute(
-                sql: "DELETE FROM writing_sessions WHERE updatedAt < ?",
-                arguments: [now.addingTimeInterval(-retention.maxAge)]
-            )
-            var removed = db.changesCount
-            try db.execute(
-                sql: """
-                    DELETE FROM writing_sessions WHERE id IN (
-                        SELECT id FROM writing_sessions ORDER BY updatedAt DESC, id DESC LIMIT -1 OFFSET ?
-                    )
-                    """,
-                arguments: [retention.maxSessions]
-            )
-            removed += db.changesCount
-            let passwordManagers = PasswordManagers.bundleIDs
-            try db.execute(
-                sql: "DELETE FROM writing_sessions WHERE bundleID IN (\(databaseQuestionMarks(count: passwordManagers.count)))",
-                arguments: StatementArguments(passwordManagers)
-            )
-            removed += db.changesCount
-            return removed
+            let expiry = now.addingTimeInterval(-retention.maxAge)
+            if try rebuildCostsLess(db, expiry: expiry) {
+                return try WritingIndex.rebuild(db) { try deleteExpiredWriting(db, expiry: expiry) }
+            }
+            return try deleteExpiredWriting(db, expiry: expiry)
         }
         state.withLock { state in
             state.lastPurge = now
             if removed > 0 { state.writingChanged() }
         }
         if removed > 0 { Self.log.info("Purged \(removed) writing sessions") }
+    }
+
+    private func deleteExpiredWriting(_ db: Database, expiry: Date) throws -> Int {
+        try db.execute(sql: "DELETE FROM writing_sessions WHERE updatedAt < ?", arguments: [expiry])
+        var removed = db.changesCount
+        try db.execute(
+            sql: """
+                DELETE FROM writing_sessions WHERE id IN (
+                    SELECT id FROM writing_sessions ORDER BY updatedAt DESC, id DESC LIMIT -1 OFFSET ?
+                )
+                """,
+            arguments: [retention.maxSessions]
+        )
+        removed += db.changesCount
+        let passwordManagers = PasswordManagers.bundleIDs
+        try db.execute(
+            sql: "DELETE FROM writing_sessions WHERE bundleID IN (\(databaseQuestionMarks(count: passwordManagers.count)))",
+            arguments: StatementArguments(passwordManagers)
+        )
+        removed += db.changesCount
+        return removed
+    }
+
+    private func rebuildCostsLess(_ db: Database, expiry: Date) throws -> Bool {
+        let total = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM writing_sessions") ?? 0
+        let expired = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM writing_sessions WHERE updatedAt < ?", arguments: [expiry]) ?? 0
+        let passwordManagers = PasswordManagers.bundleIDs
+        let forbidden = try Int.fetchOne(
+            db,
+            sql: "SELECT COUNT(*) FROM writing_sessions WHERE bundleID IN (\(databaseQuestionMarks(count: passwordManagers.count)))",
+            arguments: StatementArguments(passwordManagers)
+        ) ?? 0
+        let removed = max(expired, total - retention.maxSessions) + forbidden
+        return Double(removed) > Double(total) * retention.rebuildShare
+    }
+
+    /// Copies the write-ahead log into the database file, which overwrites deleted writing there, and empties the log.
+    private func emptyLog() throws {
+        try writer.barrierWriteWithoutTransaction { db in
+            _ = try db.checkpoint(.truncate)
+        }
     }
 
     public func recordAcceptance(_ event: AcceptanceEvent) throws {
