@@ -27,7 +27,6 @@ private func keys(_ store: MemoryStore) throws -> [String] {
     try store.writer.read { try String.fetchAll($0, sql: "SELECT key FROM writing_sessions ORDER BY key") }
 }
 
-/// Writing in every group the purge deletes, and two texts it keeps. All of it shares the word "marmalade".
 private let stored = [
     session("kept", "\(topics[0]) marmalade kept word. marmalade kept word."),
     session("password", "\(topics[1]) marmalade password word. marmalade password word.", app: "com.1password.1password", age: day),
@@ -72,6 +71,32 @@ private func expectOnlyKeptWriting(in store: MemoryStore) throws {
             #expect(try keys(store) == ["kept", "second"])
             try expectOnlyKeptWriting(in: store)
         }
+    }
+
+    @Test(arguments: [2, 10, 45, 100])
+    func thePurgeDeletesExactlyWhatReadsLeaveOut(cap: Int) throws {
+        let writer = try DatabaseQueue(configuration: MemoryStore.configuration(key: nil))
+        let store = try MemoryStore(writer: writer, retention: MemoryStore.Retention(maxSessions: cap))
+        let sessions = (0..<60).map { index in
+            session(
+                "k\(index)", topics[index % topics.count], app: index % 7 == 0 ? "com.1password.1password" : "com.apple.mail",
+                age: Double(index * 37 % 60) * 2 * day + day / 2
+            )
+        }
+        try insert(sessions, into: store)
+        let kept = sessions
+            .filter { $0.updatedAt > .now.addingTimeInterval(-90 * day) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .prefix(cap)
+            .filter { $0.bundleID == "com.apple.mail" }
+            .map(\.key).sorted()
+        let visible = try store.readWriting { db, hidden in
+            try String.fetchAll(db, sql: "SELECT key FROM writing_sessions WHERE id NOT IN (\(hidden)) ORDER BY key")
+        }
+        #expect(!kept.isEmpty)
+        #expect(visible == kept)
+        try store.purge(now: .now)
+        #expect(try keys(store) == kept)
     }
 
     @Test func aFailedPurgeKeepsItsWritingHiddenUntilTheNextOne() async throws {

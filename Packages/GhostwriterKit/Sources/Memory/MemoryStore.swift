@@ -234,7 +234,6 @@ public final class MemoryStore: Sendable {
         }
     }
 
-    /// The ids of writing that is too old, past the maximum number of sessions or from a password manager.
     private func expiredWriting(_ db: Database, now: Date) throws -> Set<Int64> {
         let passwordManagers = PasswordManagers.bundleIDs
         return try Int64.fetchSet(
