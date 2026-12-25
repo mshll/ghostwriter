@@ -115,7 +115,7 @@ final class WritingRecorder {
         let erasures = erasures
         let sampleLength = Self.languageSampleLength
         let previous = saving
-        saving = Task.detached {
+        let current = Task.detached {
             await previous?.value
             guard let excerpt = state.excerpt(of: text) else { return }
             let session = WritingSession(
@@ -127,10 +127,15 @@ final class WritingRecorder {
                 language: LanguageDetector.dominantLanguage(of: String(excerpt.suffix(sampleLength)))
             )
             do {
-                try memory.upsertSession(session, unlessErasedSince: erasures)
+                try memory.upsertSession(session, unlessErasedSince: erasures, refreshesFollowers: false)
             } catch {
                 Self.log.error("Saving a writing session failed: \(error.localizedDescription, privacy: .public)")
             }
+        }
+        saving = current
+        Task.detached(priority: .utility) {
+            await current.value
+            memory.refreshFollowers()
         }
     }
 

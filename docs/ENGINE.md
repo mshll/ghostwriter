@@ -82,7 +82,7 @@ For a partial word, the engine looks up matching tokens in the sorted vocabulary
 
 **Parked beams.** A beam that reaches the word limit is parked with its cache entry. When you accept or type a word of it, the beam continues from where it stopped.
 
-**Personal phrases.** With personalization enabled, the engine favors words that followed the preceding two words at least twice in saved writing. It falls back to one preceding word and keeps the original spelling of the suggested word. Candidates that share a first token contribute only the strongest preference for that token. The table is rebuilt after writing changes.
+**Personal phrases.** With personalization enabled, the engine favors words that followed the preceding two words at least twice in saved writing. It falls back to one preceding word and keeps the original spelling of the suggested word. Candidates that share a first token contribute only the strongest preference for that token. Each save of your writing rebuilds the table in the background, splitting only the text that changed; until that is done, suggestions use the table from before the save. Erasing writing drops the table at once.
 
 **Growing phrases.** Live beams contribute only whole words. A trailing apostrophe or hyphen attached to a word can still be part of it. After three typed letters, a unique capitalized or repeated word in the draft or visible conversation can confirm the leading beam's spelling without waiting for another token.
 
