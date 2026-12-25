@@ -52,6 +52,14 @@ func clip(_ text: String, _ width: Int) -> String {
     return flat.count > width ? String(flat.prefix(width - 1)) + "…" : flat
 }
 
+func writeJSON(_ value: some Encodable, to url: URL?) throws {
+    guard let url else { return }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    try encoder.encode(value).write(to: url)
+    print("wrote \(url.path)")
+}
+
 func decodeLines<Value: Decodable>(_ type: Value.Type, from url: URL) throws -> [Value] {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
@@ -239,12 +247,7 @@ func evaluate(_ options: Options, set: URL) async throws {
         print("draft streaming     \(draftUpdates) updates, \(draftRewrites) not extending the one before, final extends the last update in \(draftsExtended) of \(draftsStreamed)")
     }
 
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(Report(model: options.model.lastPathComponent, summary: summary, rows: results)).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(Report(model: options.model.lastPathComponent, summary: summary, rows: results), to: options.json)
 }
 
 struct KeystrokeSample {

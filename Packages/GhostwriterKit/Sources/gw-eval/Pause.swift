@@ -50,12 +50,7 @@ func simulatePause(_ options: Options, set: URL) async throws {
     }
     let columns = " rows  shown1st  matched  first1st  matched  final1st  matched  repl/row  repl-all"
     printGroups("lang", results, key: \.lang, columns: columns, line: line)
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(results).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(results, to: options.json)
 }
 
 private func pauseRow(_ row: Row, harness: Harness, interval: Double) async throws -> PauseResult {
@@ -65,7 +60,7 @@ private func pauseRow(_ row: Row, harness: Harness, interval: Double) async thro
     let typedCount = min(options.pauseTyped, characters.count)
     let prefix = String(characters.dropLast(typedCount))
     let rawTail = characters.suffix(typedCount).map { String($0) }
-    let tail = rawTail.map(folded)
+    let tail = rawTail.map(ShownSuggestion.normalized)
     var result = PauseResult(
         id: row.id, lang: language(of: row), typed: tail.joined(), completion: "", firstShown: "", finalBest: "", truth: row.truth ?? ""
     )

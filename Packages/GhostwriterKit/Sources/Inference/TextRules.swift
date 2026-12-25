@@ -147,10 +147,6 @@ enum TextRules {
         return source.contains(tail) || text.dropLast().contains(tail) ? start : nil
     }
 
-    static func echoes(_ text: String, source: String, sourceGrams: Set<String>) -> Bool {
-        echoStart(text, source: source, sourceGrams: sourceGrams) != nil
-    }
-
     /// Start index of every word, split the same way as `words(_:)`.
     static func wordStarts(_ text: String) -> [String.Index] {
         var starts: [String.Index] = []
