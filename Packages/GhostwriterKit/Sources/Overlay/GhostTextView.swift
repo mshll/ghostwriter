@@ -1,23 +1,11 @@
 import AppKit
 
-final class GhostTextView: NSView {
+final class GhostTextView: ChromeView {
     private var text = NSAttributedString()
     private var textRect = CGRect.zero
     private var clip = CGRect.zero
     private var backdrops: [GhostBackdrop] = []
     private(set) var hint: GhostHint?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override var isFlipped: Bool { true }
 
     func update(text: NSAttributedString, in rect: CGRect, clip: CGRect, backdrops: [GhostBackdrop], hint: GhostHint?) {
         guard rect != textRect || clip != self.clip || backdrops != self.backdrops || hint != self.hint || !text.isEqual(to: self.text)
