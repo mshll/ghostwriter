@@ -32,7 +32,7 @@ struct ParkedPromptTests {
         }
 
         func score(_ prompt: String = "she said") throws {
-            _ = try session.score(prompt: prompt, continuation: " hi.", abort: abort)
+            _ = try session.scores(prompt: prompt, continuations: [" hi."], abort: abort)
         }
 
         func decoded(by work: () throws -> Void) rethrows -> Int {
