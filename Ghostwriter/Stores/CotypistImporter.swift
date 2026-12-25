@@ -93,7 +93,7 @@ final class CotypistImporter {
     }
 
     @concurrent private static func store(_ sessions: [WritingSession], in memory: MemoryStore) async throws -> Int {
-        try memory.importSessions(sessions)
+        try Cotypist.store(sessions, in: memory)
     }
 
     private static func summary(texts: Int, rules: Int, instructions: Bool, skippedWriting: Bool) -> String {

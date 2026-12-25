@@ -113,16 +113,27 @@ public final class MemoryStore: Sendable {
         if purgeDue { try purge(now: now) }
     }
 
+    /// The sessions retention leaves room for, newest first. `importSessions` adds only these.
+    public func importable(_ sessions: [WritingSession]) -> [WritingSession] {
+        importable(sessions, now: .now)
+    }
+
+    private func importable(_ sessions: [WritingSession], now: Date) -> [WritingSession] {
+        let cutoff = now.addingTimeInterval(-retention.maxAge)
+        return Array(
+            sessions
+                .filter { $0.updatedAt >= cutoff }
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(retention.maxSessions)
+        )
+    }
+
     /// Adds sessions whose keys are new and leaves existing ones untouched. Returns how many of them
     /// are still stored after retention runs.
     @discardableResult
     public func importSessions(_ sessions: [WritingSession]) throws -> Int {
         let now = Date.now
-        let cutoff = now.addingTimeInterval(-retention.maxAge)
-        let recent = sessions
-            .filter { $0.updatedAt >= cutoff }
-            .sorted { $0.updatedAt > $1.updatedAt }
-            .prefix(retention.maxSessions)
+        let recent = importable(sessions, now: now)
         let added = try writer.write { db in
             var added: [String] = []
             for session in recent {
