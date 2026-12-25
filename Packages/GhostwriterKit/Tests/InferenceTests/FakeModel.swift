@@ -45,6 +45,7 @@ struct ToyLanguage {
     let bos: Int32 = 0
     let eos: Int32 = 1
     private let ids: [String: Int32]
+    private let idsByFirstByte: [UInt8: [Int]]
 
     init() {
         var pieces: [String] = ["<s>", "</s>", ".", "\n"]
@@ -57,6 +58,7 @@ struct ToyLanguage {
         pieces.append(Self.half)
         self.pieces = pieces.map { $0 == Self.half ? [0xE6, 0x9D] : Array($0.utf8) }
         ids = Dictionary(uniqueKeysWithValues: pieces.enumerated().map { ($1, Int32($0)) })
+        idsByFirstByte = Dictionary(grouping: self.pieces.indices.dropFirst(2)) { [pieces = self.pieces] in pieces[$0][0] }
     }
 
     func vocabulary() -> LlamaVocabulary {
@@ -71,8 +73,8 @@ struct ToyLanguage {
         var index = 0
         while index < bytes.count {
             var best: (Int32, Int)?
-            for (id, piece) in pieces.enumerated() where id > 1 && !piece.isEmpty && piece.count > (best?.1 ?? 0) {
-                if bytes[index...].starts(with: piece) { best = (Int32(id), piece.count) }
+            for id in idsByFirstByte[bytes[index]] ?? [] where pieces[id].count > (best?.1 ?? 0) {
+                if bytes[index...].starts(with: pieces[id]) { best = (Int32(id), pieces[id].count) }
             }
             guard let best else { break }
             tokens.append(best.0)
@@ -126,7 +128,7 @@ final class FakeContext: DecodeContext, @unchecked Sendable {
 
     func decode(_ entries: [DecodeEntry]) throws {
         guard cells.place(entries), slidingCells.place(entries) else { throw InferenceError.decodeFailed(1) }
-        decodesWithGaps += entries.count { !slidingCells.holdsWindow(of: $0) }
+        decodesWithGaps += slidingCells.gaps(in: entries)
         decodeCalls += 1
         decodedTokens += entries.count
         decodeSizes.append(entries.count)
@@ -239,10 +241,19 @@ struct FakeCells {
         return true
     }
 
-    func holdsWindow(of entry: DecodeEntry) -> Bool {
-        let visible = max(0, entry.position - window + 1)...entry.position
-        let owner: UInt64 = 1 << UInt64(entry.sequence)
-        return (0..<end).count { owners[$0] & owner != 0 && visible.contains(positions[$0]) } == visible.count
+    /// How many of `entries` lack a cell of their window.
+    func gaps(in entries: [DecodeEntry]) -> Int {
+        var held: [Int32: Set<Int>] = [:]
+        for entry in entries { held[entry.sequence] = [] }
+        let first = (entries.map(\.position).min() ?? 0) - window
+        for index in 0..<end where positions[index] > first {
+            for sequence in held.keys where owners[index] & (1 << UInt64(sequence)) != 0 {
+                held[sequence]?.insert(positions[index])
+            }
+        }
+        return entries.count { entry in
+            !(max(0, entry.position - window + 1)...entry.position).allSatisfy { held[entry.sequence]?.contains($0) == true }
+        }
     }
 
     mutating func remove(_ sequence: Int32, from position: Int) {

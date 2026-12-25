@@ -151,7 +151,8 @@ struct ParkedPromptTests {
         #expect(bench.context.decodesWithGaps == 0)
     }
 
-    @Test(arguments: [560, 600, 640, 665, 689, 690, 700, 710, 730, 760, 1300], [0, 60, 80])
+    // Serialized, or its cases take every test thread and tests with timeouts fail.
+    @Test(.serialized, arguments: [560, 600, 640, 665, 689, 690, 700, 710, 730, 760, 1300], [0, 60, 80])
     func parkedAndStagedPromptsLeaveRoomToGenerate(size: Int, words: Int) throws {
         for chunks in [1, 5, .max] {
             let bench = Bench(contextSize: size)
