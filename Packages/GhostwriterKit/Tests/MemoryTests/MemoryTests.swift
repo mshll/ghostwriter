@@ -147,12 +147,13 @@ func session(_ key: String, _ text: String, app: String = "com.apple.mail", lang
         #expect(kept == [topics[4], topics[3], topics[2]])
     }
 
-    @Test func openingErasesWritingFromPasswordManagers() throws {
+    @Test func thePurgeAfterOpeningErasesWritingFromPasswordManagers() async throws {
         let queue = try DatabaseQueue(configuration: MemoryStore.configuration(key: nil))
         let earlier = try MemoryStore(writer: queue)
         try earlier.upsertSession(session("note", topics[0], app: "com.apple.keychainaccess"))
         try earlier.upsertSession(session("mail", topics[1]))
         let store = try MemoryStore(writer: queue)
+        await store.purgeInBackground().value
         #expect(try store.writingCount(bundleID: "com.apple.keychainaccess") == 0)
         #expect(try store.examples(query: "ridge trail", bundleID: "com.apple.mail", language: nil, limit: 5, excludingKey: nil) == [topics[1]])
     }

@@ -15,12 +15,12 @@ extension MemoryStore {
         let key = FollowersKey(language: language, limit: limit)
         let (cached, generation) = state.withLock { ($0.followers[key], $0.writingGeneration) }
         if let cached { return cached }
-        let texts = try writer.read { db in
+        let texts = try readWriting { db, hidden in
             try String.fetchAll(
                 db,
                 sql: """
                     SELECT text FROM writing_sessions
-                    WHERE :language IS NULL OR language = :language
+                    WHERE (:language IS NULL OR language = :language) AND id NOT IN (\(hidden))
                     ORDER BY updatedAt DESC LIMIT :limit
                     """,
                 arguments: ["language": language, "limit": Self.followerSessionLimit]
