@@ -1147,7 +1147,12 @@ final class CompletionCoordinator {
             deferred = next
             return
         }
-        if !typedSinceRead.isEmpty || (suggestion?.text == next.text && suggestion?.anchor == next.anchor) {
+        if let shown = suggestion, shown.text == next.text, shown.anchor == next.anchor {
+            next.isDrawn = shown.isDrawn
+            suggestion = next
+            return
+        }
+        if !typedSinceRead.isEmpty {
             suggestion = next
             return
         }
