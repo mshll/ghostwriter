@@ -209,7 +209,13 @@ public final class MemoryStore: Sendable {
             state.lastPurge = now
             if removed > 0 { state.writingChanged() }
         }
-        if removed > 0 { Self.log.info("Purged \(removed) writing sessions") }
+        guard removed > 0 else { return }
+        Self.log.info("Purged \(removed) writing sessions")
+        do {
+            try emptyLog()
+        } catch {
+            Self.log.error("Emptying the write-ahead log after a purge failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func deleteExpiredWriting(_ db: Database, expiry: Date) throws -> Int {

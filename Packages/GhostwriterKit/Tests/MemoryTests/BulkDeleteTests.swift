@@ -203,6 +203,27 @@ private func checkpoint(_ store: MemoryStore) throws {
         }
     }
 
+    @Test(arguments: [0.0, 1.0], [false, true])
+    func expiredWordsAreInNoneOfTheFiles(rebuildShare: Double, reopens: Bool) throws {
+        try withFile { url in
+            let retention = MemoryStore.Retention(rebuildShare: rebuildShare)
+            let later = Date.now.addingTimeInterval(20 * day)
+            var store = try open(url, retention: retention)
+            try fill(store)
+            if reopens {
+                try checkpoint(store)
+                try store.writer.close()
+                store = try open(url, retention: retention, now: later)
+            } else {
+                try store.purge(now: later)
+            }
+            #expect(try keys(store).count == 30)
+            #expect(try occurrences(of: marker, in: url) == 0)
+            #expect(try occurrences(of: "keptmarmalade", in: url) > 0)
+            try integrityCheck(store)
+        }
+    }
+
     @Test func readsAndSavesDuringErasesStayConsistent() throws {
         try withFile { url in
             let store = try open(url, retention: rebuildsAlways)
