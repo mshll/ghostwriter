@@ -42,7 +42,7 @@ final class SelectionActionsModel {
         self.targetLanguage = targetLanguage
         self.assistant = assistant
         self.onTargetLanguageChange = onTargetLanguageChange
-        unavailableReason = WritingAssistant.isAvailable ? nil : (WritingAssistant.unavailableReason ?? "Apple Intelligence is unavailable.")
+        unavailableReason = WritingAssistant.unavailableReason
     }
 
     var offersSynonyms: Bool {
