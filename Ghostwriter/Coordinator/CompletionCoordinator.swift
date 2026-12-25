@@ -552,6 +552,9 @@ final class CompletionCoordinator {
         if [.character, .deleteBackward, .deleteForward, .returnKey, .tab].contains(event.kind) {
             cancelChecks()
         }
+        if [.navigation, .shortcut].contains(event.kind) {
+            typoCheck?.cancel()
+        }
         switch event.kind {
         case .character:
             lastTyping = .now
@@ -671,6 +674,7 @@ final class CompletionCoordinator {
         if isClick {
             keyComposition.end()
             caretMove = .click
+            typoCheck?.cancel()
         }
         clearPendingUndo()
         endDeleting()
@@ -1522,6 +1526,10 @@ final class CompletionCoordinator {
         }
         if preferences.autoFixTypos, automatic, fixes.count == 1, let fix = fixes.first, fix.endsText(snapshot.textBefore),
            Self.autoFixLanguages.contains(language ?? "") {
+            guard let latest = await tracker.snapshot(), !Task.isCancelled, latest.hasSameText(as: snapshot) else {
+                Self.log.info("Typo fix skipped: the field changed")
+                return
+            }
             applyFixes([fix], ignoring: [fix.word], in: snapshot)
             return
         }
