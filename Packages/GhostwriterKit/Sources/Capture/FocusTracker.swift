@@ -40,7 +40,14 @@ public final class FocusTracker {
     private static let treePollDuration: Duration = .seconds(4)
     private static let transientRetryDelay: TimeInterval = 0.05
 
+    private struct ReadRequest: Equatable {
+        var app: AppTarget
+        var rule: AppRule
+        var readsTerminalAgentPrompts: Bool
+    }
+
     private let worker = CaptureWorker()
+    private let reads = SharedReads<ReadRequest, ReadOutcome>()
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     private var isRunning = false
     private var target: AppTarget?
@@ -105,9 +112,7 @@ public final class FocusTracker {
         noteActivity()
         let focused = followKeyboardFocus()
         guard let app = focused, !isExcluded(app) else { return nil }
-        let outcome = await worker.read(
-            app, rule: rule(for: app.identity.bundleID), readsTerminalAgentPrompts: readsTerminalAgentPrompts
-        )
+        let outcome = await read(app)
         onDiagnostics?(outcome.diagnostics)
         reportTerminalReadability(outcome, for: app)
         guard case .field(let snapshot) = outcome.result, siteReason(snapshot) == nil else { return nil }
@@ -245,15 +250,25 @@ public final class FocusTracker {
             return
         }
         readInFlight = true
-        let rule = rule(for: app.identity.bundleID)
         Task {
-            let outcome = await worker.read(app, rule: rule, readsTerminalAgentPrompts: readsTerminalAgentPrompts)
+            let outcome = await read(app)
             readInFlight = false
             apply(outcome, for: app)
             if rereadRequested {
                 rereadRequested = false
                 requestRead()
             }
+        }
+    }
+
+    private func read(_ app: AppTarget) async -> ReadOutcome {
+        let request = ReadRequest(
+            app: app, rule: rule(for: app.identity.bundleID), readsTerminalAgentPrompts: readsTerminalAgentPrompts
+        )
+        return await reads.value(for: request) { start in
+            await worker.read(
+                app, rule: request.rule, readsTerminalAgentPrompts: request.readsTerminalAgentPrompts, start: start
+            )
         }
     }
 
