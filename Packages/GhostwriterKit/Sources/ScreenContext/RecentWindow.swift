@@ -67,22 +67,10 @@ public struct RecentWindow: Sendable {
 enum RecentWindowText {
     /// Paragraphs from the top of the window down, without its title or app name, cut at `maxCharacters`.
     static func render(_ chunks: [TextChunk], title: String?, appName: String, maxCharacters: Int) -> String? {
-        let titles = [title, appName].compactMap { $0.map(ScreenText.normalized) }.filter { !$0.isEmpty }
         let top = chunks.map(\.frame.minY).min() ?? 0
         let anchor = CGRect(x: chunks.map(\.frame.minX).min() ?? 0, y: top - 1, width: 1, height: 1)
-        var seen: Set<String> = []
-        var picked: [String] = []
-        var remaining = maxCharacters
-        for chunk in ScreenText.readingOrder(chunks, caret: anchor) where remaining > 0 {
-            guard let text = ScreenText.cleaned(chunk.text) else { continue }
-            let key = ScreenText.normalized(text)
-            if titles.contains(where: { key.contains($0) && key.count <= $0.count + 6 }) { continue }
-            guard seen.insert(key).inserted else { continue }
-            let fitted = ScreenText.fit(text, into: remaining, keepEnd: false)
-            guard !fitted.isEmpty else { break }
-            picked.append(fitted)
-            remaining -= fitted.count + 1
-        }
+        var picker = ChunkPicker(titles: [title, appName], limit: maxCharacters)
+        let picked = ScreenText.readingOrder(chunks, caret: anchor).compactMap { picker.pick($0.text, keepEnd: false) }
         return picked.isEmpty ? nil : picked.joined(separator: "\n")
     }
 }

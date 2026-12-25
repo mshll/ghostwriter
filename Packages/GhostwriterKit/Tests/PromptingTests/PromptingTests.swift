@@ -626,6 +626,14 @@ let englishParagraph = """
         #expect(expected == ["en", "ar", "zh", "fr"])
     }
 
+    @Test func eachTextInAListIsJudgedByTheLanguagesBeforeIt() {
+        let short = "tack så mycket"
+        let long = "Tack för ditt meddelande, jag blev väldigt glad när jag läste det i morse"
+        let many = [short, long, short, "see you"] + Array(repeating: englishParagraph, count: 50)
+        #expect(LanguageDetector.dominantLanguages(of: many) == [nil, "sv", "sv", nil] + Array(repeating: "en", count: 50))
+        #expect(LanguageDetector.dominantLanguages(of: []).isEmpty)
+    }
+
     @Test func recentLanguagesKeepTheLatestFew() {
         var recent: [String] = []
         for language in ["de", "fr", "es", "de", "it"] {

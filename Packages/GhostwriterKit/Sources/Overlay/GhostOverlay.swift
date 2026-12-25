@@ -81,7 +81,7 @@ public final class GhostOverlay {
             hide()
             return false
         }
-        let panel = Self.usable(ghostPanel) ?? makeGhostPanel()
+        let panel = Self.usable(ghostPanel) ?? makePanel(ghostView, store: \.ghostPanel)
         let frame = placement.frame.flippedVertically(primaryScreenHeight: primaryHeight)
         if panel.frame != frame {
             panel.setFrame(frame, display: false)
@@ -98,9 +98,7 @@ public final class GhostOverlay {
 
     public func hide() {
         lastShown = nil
-        guard let ghostPanel, ghostPanel.isVisible else { return }
-        ghostView.layer?.removeAnimation(forKey: Self.fadeKey)
-        ghostPanel.orderOut(nil)
+        dismiss(ghostPanel, showing: ghostView)
     }
 
     /// Underlines each word it can place; fades them out after `fadeAfter`. The number of words underlined.
@@ -185,19 +183,12 @@ public final class GhostOverlay {
         previewView.configure(preview, keys: keys, font: font, direction: snapshot.direction)
         let frame = ChromeLayout.below(previewView.preferredSize, anchor: line, screen: screen, direction: snapshot.direction)
         let panel = Self.usable(previewPanel) ?? makePanel(previewView, store: \.previewPanel, shadow: true)
-        panel.setFrame(frame.flippedVertically(primaryScreenHeight: primaryHeight), display: true)
-        previewView.frame = panel.contentView?.bounds ?? .zero
-        panel.invalidateShadow()
-        if !panel.isVisible {
-            reveal(panel, fading: previewView, duration: Self.chromeFadeInDuration)
-        }
+        present(previewView, in: panel, at: frame.flippedVertically(primaryScreenHeight: primaryHeight))
         return true
     }
 
     public func hideFixPreview() {
-        guard let previewPanel, previewPanel.isVisible else { return }
-        previewView.layer?.removeAnimation(forKey: Self.fadeKey)
-        previewPanel.orderOut(nil)
+        dismiss(previewPanel, showing: previewView)
     }
 
     @discardableResult
@@ -211,19 +202,12 @@ public final class GhostOverlay {
         badgeView.configure(badge)
         let frame = ChromeLayout.below(badgeView.preferredSize, anchor: anchor, screen: screen, direction: direction)
         let panel = Self.usable(badgePanel) ?? makePanel(badgeView, store: \.badgePanel, shadow: true)
-        panel.setFrame(frame.flippedVertically(primaryScreenHeight: primaryHeight), display: true)
-        badgeView.frame = panel.contentView?.bounds ?? .zero
-        panel.invalidateShadow()
-        if !panel.isVisible {
-            reveal(panel, fading: badgeView, duration: Self.chromeFadeInDuration)
-        }
+        present(badgeView, in: panel, at: frame.flippedVertically(primaryScreenHeight: primaryHeight))
         return true
     }
 
     public func hideBadge() {
-        guard let badgePanel, badgePanel.isVisible else { return }
-        badgeView.layer?.removeAnimation(forKey: Self.fadeKey)
-        badgePanel.orderOut(nil)
+        dismiss(badgePanel, showing: badgeView)
     }
 
     /// A row of emoji under the typed `:query`, its cells starting below the colon.
@@ -249,19 +233,27 @@ public final class GhostOverlay {
             : anchor
         let frame = ChromeLayout.below(emojiView.preferredSize, anchor: line, screen: screen, direction: snapshot.direction)
         let panel = Self.usable(emojiPanel) ?? makePanel(emojiView, store: \.emojiPanel, acceptsMouse: true, shadow: true)
-        panel.setFrame(frame.flippedVertically(primaryScreenHeight: primaryHeight), display: true)
-        emojiView.frame = panel.contentView?.bounds ?? .zero
-        panel.invalidateShadow()
-        if !panel.isVisible {
-            reveal(panel, fading: emojiView, duration: Self.chromeFadeInDuration)
-        }
+        present(emojiView, in: panel, at: frame.flippedVertically(primaryScreenHeight: primaryHeight))
         return true
     }
 
     public func hideEmojiStrip() {
-        guard let emojiPanel, emojiPanel.isVisible else { return }
-        emojiView.layer?.removeAnimation(forKey: Self.fadeKey)
-        emojiPanel.orderOut(nil)
+        dismiss(emojiPanel, showing: emojiView)
+    }
+
+    private func present(_ view: NSView, in panel: OverlayPanel, at frame: CGRect) {
+        panel.setFrame(frame, display: true)
+        view.frame = panel.contentView?.bounds ?? .zero
+        panel.invalidateShadow()
+        if !panel.isVisible {
+            reveal(panel, fading: view, duration: Self.chromeFadeInDuration)
+        }
+    }
+
+    private func dismiss(_ panel: OverlayPanel?, showing view: NSView) {
+        guard let panel, panel.isVisible else { return }
+        view.layer?.removeAnimation(forKey: Self.fadeKey)
+        panel.orderOut(nil)
     }
 
     /// AppKit can keep a panel as visible after the window server has ordered it out, and then never orders it in
@@ -559,13 +551,6 @@ public final class GhostOverlay {
         fade.toValue = 1
         fade.duration = duration
         layer.add(fade, forKey: Self.fadeKey)
-    }
-
-    private func makeGhostPanel() -> OverlayPanel {
-        let panel = OverlayPanel(acceptsMouse: false)
-        panel.contentView = ghostView
-        ghostPanel = panel
-        return panel
     }
 
     private func makePanel(

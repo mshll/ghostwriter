@@ -499,14 +499,15 @@ import Testing
     func randomEditsKeepTheKVBookkeepingConsistent(seed: UInt64) async throws {
         let toy = await ToyEngine.make()
         var generator = SplitMix(seed: seed)
-        var text = "i saw the"
+        let opening = String(repeating: "she ran and then a red car sat on the lazy dog and ", count: 4)
+        var text = opening + "i saw the"
         var stages = 0
         let staged = Atomic<Int>(0)
         let pieces = [" quick", " q", "u", " lazy", " dog", ".", " a", " red", " c", "at", " ", " then"]
         for _ in 0..<120 {
             switch generator.next() % 10 {
             case 0: text = String(text.dropLast(Int(generator.next() % 4)))
-            case 1: text = ["i saw the", "a cat", "the fox", "i ran"][Int(generator.next() % 4)]
+            case 1: text = ["i saw the", "a cat", opening + "the fox", opening + "i ran"][Int(generator.next() % 4)]
             default: text += pieces[Int(generator.next() % UInt64(pieces.count))]
             }
             if text.isEmpty { text = "i" }
@@ -521,12 +522,20 @@ import Testing
                     staged.add(1, ordering: .relaxed)
                 }
             }
+            switch generator.next() % 12 {
+            case 0: _ = try await toy.engine.score(prompt: "she said", continuation: " hi.")
+            case 1: _ = try await toy.engine.rewrite(prompt: "i", draft: " saw the cat", maxTokens: 6)
+            default: break
+            }
             _ = subscription
         }
         while staged.load(ordering: .relaxed) < stages {
             if await toy.engine.runUnit() == nil { await Task.yield() }
         }
         while await toy.engine.runUnit() != nil {}
+        _ = try await toy.engine.score(prompt: "she said", continuation: " hi.")
+        let last = CompletionRequest.toy(text)
+        #expect(try final(await toy.settle(last)).candidates == final(await ToyEngine.make().settle(last)).candidates)
         await toy.engine.clearCache()
         #expect(toy.context.busySequences == 0)
     }

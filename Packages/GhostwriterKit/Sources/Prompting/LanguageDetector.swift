@@ -14,12 +14,33 @@ public enum LanguageDetector {
     private static let lastDetection = Mutex<(sample: String, language: String?)?>(nil)
     private static let recent = Mutex<[String]>([])
 
+    struct Guess: Sendable {
+        var language: String
+        var confidence: Double
+        var letters: Int
+    }
+
     /// A language the user is expected to write, one of the system's preferred languages or one detected
     /// confidently in recent text, needs less text and a lower confidence than any other language.
     /// Short text is often read as an unrelated language, such as English chat as Dutch or Indonesian.
     public static func dominantLanguage(of text: String) -> String? {
+        guess(of: text).flatMap(confirmed)
+    }
+
+    /// The same as `dominantLanguage(of:)` for each text in turn, with the recognition spread over all cores. The
+    /// guesses are confirmed in order, because each one can add to the recent languages the next is judged by.
+    public static func dominantLanguages(of texts: [String]) -> [String?] {
+        let guesses = Mutex([Guess?](repeating: nil, count: texts.count))
+        DispatchQueue.concurrentPerform(iterations: texts.count) { index in
+            let guess = guess(of: texts[index])
+            guesses.withLock { $0[index] = guess }
+        }
+        return guesses.withLock { $0 }.map { $0.flatMap(confirmed) }
+    }
+
+    private static func confirmed(_ guess: Guess) -> String? {
         let expected = expectedLanguages(preferred: Locale.preferredLanguages, recent: recent.withLock { $0 })
-        guard let language = dominantLanguage(of: text, expected: expected) else { return nil }
+        guard let language = language(of: guess, expected: expected) else { return nil }
         if !expected.contains(baseCode(language)) {
             recent.withLock { $0 = remembering(baseCode(language), in: $0) }
         }
@@ -27,6 +48,10 @@ public enum LanguageDetector {
     }
 
     static func dominantLanguage(of text: String, expected: [String]) -> String? {
+        guess(of: text).flatMap { language(of: $0, expected: expected) }
+    }
+
+    private static func guess(of text: String) -> Guess? {
         var letters = 0
         for scalar in text.unicodeScalars where scalar.properties.isAlphabetic {
             letters += 1
@@ -38,11 +63,15 @@ public enum LanguageDetector {
         guard let (language, confidence) = recognizer.languageHypotheses(withMaximum: 1).first,
               language != .undetermined
         else { return nil }
-        let isExpected = expected.contains(baseCode(language.rawValue))
+        return Guess(language: language.rawValue, confidence: confidence, letters: letters)
+    }
+
+    private static func language(of guess: Guess, expected: [String]) -> String? {
+        let isExpected = expected.contains(baseCode(guess.language))
         let isConfident = isExpected
-            ? confidence >= minimumConfidence
-            : letters >= unexpectedMinimumLetters && confidence >= unexpectedMinimumConfidence
-        return isConfident ? language.rawValue : nil
+            ? guess.confidence >= minimumConfidence
+            : guess.letters >= unexpectedMinimumLetters && guess.confidence >= unexpectedMinimumConfidence
+        return isConfident ? guess.language : nil
     }
 
     static func expectedLanguages(preferred: [String], recent: [String]) -> [String] {
