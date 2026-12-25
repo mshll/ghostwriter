@@ -396,6 +396,33 @@ import Testing
         #expect(toy.context.decodedTokens == tokens)
     }
 
+    @Test func aCaretThatMovesAwayAndBackDecodesNothingAgain() async throws {
+        let toy = await ToyEngine.make()
+        let end = "i saw the cat and then a dog sat on the"
+        _ = await toy.settle(.toy(end + " "))
+        let away = Task { await toy.engine.stage(prompt: "i saw the", besideOnly: true) }
+        #expect(await runUntilStaged(toy))
+        #expect(await away.value)
+
+        let tokens = toy.context.decodedTokens
+        let back = Task { await toy.engine.stage(prompt: end, besideOnly: true) }
+        #expect(await runUntilStaged(toy))
+        #expect(await back.value)
+        #expect(toy.context.decodedTokens == tokens)
+        #expect(try final(await toy.settle(.toy(end + " "))).reused)
+    }
+
+    @Test func aNewerCaretReplacesTheOneBeingStaged() async throws {
+        let toy = await ToyEngine.make()
+        _ = await toy.settle(.toy("i saw the "))
+        let first = Task { await toy.engine.stage(prompt: String(repeating: "a cat sat on the mat and then ", count: 40), besideOnly: true) }
+        while await toy.engine.runUnit() == nil { await Task.yield() }
+        let second = Task { await toy.engine.stage(prompt: "a dog sat on the", besideOnly: true) }
+        #expect(await runUntilStaged(toy))
+        #expect(await first.value == false)
+        #expect(await second.value)
+    }
+
     @Test func requestsOnTheOldPromptGoFirstWhileAPromptIsStaged() async throws {
         let toy = await ToyEngine.make()
         _ = await toy.settle(.toy("i saw the "))

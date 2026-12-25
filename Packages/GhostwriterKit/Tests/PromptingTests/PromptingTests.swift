@@ -448,6 +448,23 @@ let englishParagraph = """
         #expect(!next.isOutdated)
     }
 
+    @Test func aPromptBuiltAtARestingCaretIsTheFirstKeyPressPrompt() {
+        let builder = makePinned()
+        let (context, _) = outdatedCut(builder)
+        let early = String(sentences.prefix(sentences.count / 2))
+        let later = String(sentences.dropFirst(early.count))
+        for (before, after) in [(early, ""), (early, later), (context.textBefore + "pasted words ", "")] {
+            var resting = context
+            resting.textBefore = before
+            resting.textAfter = after
+            let staged = builder.build(resting)
+            resting.textBefore += "x"
+            let typed = builder.build(resting)
+            #expect(typed.text == staged.text)
+            #expect(typed.partialWord == staged.partialWord + "x")
+        }
+    }
+
     @Test func deletingBackPastARenewedStartCutsAgain() {
         let builder = makePinned()
         var (context, _) = outdatedCut(builder)
