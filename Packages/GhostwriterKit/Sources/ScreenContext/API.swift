@@ -24,6 +24,7 @@ public actor ScreenContextProvider {
         var axChunks: [TextChunk]
         var window: WindowKey
         var windowFrame: CGRect
+        var title: String?
         var fetchedAt: ContinuousClock.Instant
     }
 
@@ -41,26 +42,44 @@ public actor ScreenContextProvider {
     private var ocrDeclinedUntil: ContinuousClock.Instant?
     private var ocrSlot = OCRSlot()
     private var summary: String?
+    private let scanWindow: @Sendable (_ snapshot: FieldSnapshot, _ fieldText: String) async -> AXWindowScan?
 
-    public init() {}
+    public init() {
+        self.init { snapshot, fieldText in
+            await AXWindowReader.scan(
+                pid: snapshot.app.pid, caret: ScreenText.caretAnchor(snapshot),
+                field: snapshot.fieldFrame, fieldText: fieldText
+            )
+        }
+    }
+
+    init(scanWindow: @escaping @Sendable (_ snapshot: FieldSnapshot, _ fieldText: String) async -> AXWindowScan?) {
+        self.scanWindow = scanWindow
+    }
 
     public func text(for snapshot: FieldSnapshot, options: ScreenContextOptions) async -> String? {
         guard snapshot.app.pid != getpid() else { return nil }
-        let entry: Entry
-        if !options.refresh, let cached = cache[snapshot.id], ContinuousClock.now - cached.fetchedAt < Self.entryLifetime {
-            entry = cached
+        let entry = await entry(for: snapshot, options)
+        let chunks = ocrChunks(for: snapshot, entry, options) ?? entry.axChunks
+        return ScreenText.render(chunks, for: snapshot, maxCharacters: options.maxCharacters)
+    }
+
+    /// An app can keep one field for every chat or page it shows, so text read under another title is not used.
+    private func entry(for snapshot: FieldSnapshot, _ options: ScreenContextOptions) async -> Entry {
+        if !options.refresh, let cached = cache[snapshot.id], ContinuousClock.now - cached.fetchedAt < Self.entryLifetime,
+           WindowTitle.maySharePage(cached.title, snapshot.windowTitle) {
             if ContinuousClock.now - cached.fetchedAt > Self.freshness, scans[snapshot.id] == nil {
                 scans[snapshot.id] = Task { await scanAndStore(snapshot, options) }
             }
-        } else if let running = scans[snapshot.id] {
-            entry = await running.value
-        } else {
-            let task = Task { await scanAndStore(snapshot, options) }
-            scans[snapshot.id] = task
-            entry = await task.value
+            return cached
         }
-        let chunks = ocrChunks(for: snapshot, entry, options) ?? entry.axChunks
-        return ScreenText.render(chunks, for: snapshot, maxCharacters: options.maxCharacters)
+        while let running = scans[snapshot.id] {
+            let entry = await running.value
+            if WindowTitle.maySharePage(entry.title, snapshot.windowTitle) { return entry }
+        }
+        let task = Task { await scanAndStore(snapshot, options) }
+        scans[snapshot.id] = task
+        return await task.value
     }
 
     public func textAfterOCR(for snapshot: FieldSnapshot, options: ScreenContextOptions) async -> String? {
@@ -72,7 +91,8 @@ public actor ScreenContextProvider {
 
     private func ocrChunks(for snapshot: FieldSnapshot, _ entry: Entry, _ options: ScreenContextOptions) -> [TextChunk]? {
         guard options.allowOCR, let chunks = windowReads.chunks(
-            of: entry.window, outside: snapshot.fieldFrame, at: .now, since: options.refresh ? entry.fetchedAt : nil
+            of: entry.window, titled: snapshot.windowTitle, outside: snapshot.fieldFrame, at: .now,
+            since: options.refresh ? entry.fetchedAt : nil
         ), characters(chunks) > characters(entry.axChunks) else { return nil }
         return chunks
     }
@@ -87,7 +107,7 @@ public actor ScreenContextProvider {
         var source = "ax"
         var text = RecentWindowText.render(scan.chunks, title: scan.title, appName: appName, maxCharacters: limit)
         if text == nil, let chunks = windowReads.chunks(
-            of: WindowKey(pid: window.pid, frame: scan.windowFrame), outside: .zero, at: .now
+            of: WindowKey(pid: window.pid, frame: scan.windowFrame), titled: scan.title, outside: .zero, at: .now
         ) {
             source = "earlier ocr"
             text = RecentWindowText.render(chunks, title: scan.title, appName: appName, maxCharacters: limit)
@@ -116,16 +136,13 @@ public actor ScreenContextProvider {
     private func scanAndStore(_ snapshot: FieldSnapshot, _ options: ScreenContextOptions) async -> Entry {
         let key = snapshot.id
         let fieldText = snapshot.textBefore + snapshot.selectedText + snapshot.textAfter
-        let scan = await AXWindowReader.scan(
-            pid: snapshot.app.pid, caret: ScreenText.caretAnchor(snapshot),
-            field: snapshot.fieldFrame, fieldText: fieldText
-        )
+        let scan = await scanWindow(snapshot, fieldText)
         let axChunks = scan?.chunks ?? []
         let now = ContinuousClock.now
         let windowFrame = scan?.windowFrame ?? .zero
         let entry = Entry(
             axChunks: axChunks, window: WindowKey(pid: snapshot.app.pid, frame: windowFrame),
-            windowFrame: windowFrame, fetchedAt: now
+            windowFrame: windowFrame, title: snapshot.windowTitle, fetchedAt: now
         )
         let axCharacters = characters(axChunks)
         summary = scan.map {
@@ -169,7 +186,7 @@ public actor ScreenContextProvider {
             )
             if pendingOCR[window]?.claim == now { pendingOCR[window] = nil }
             guard let chunks else { return }
-            windowReads.store(chunks, of: window, at: .now)
+            windowReads.store(chunks, of: window, titled: snapshot.windowTitle, at: .now)
         }
         pendingOCR[window] = (now, task)
     }
@@ -242,12 +259,14 @@ struct WindowReads {
     static let rereadAfter: Duration = .seconds(30)
     static let lifetime: Duration = .seconds(60)
 
-    private var reads: [WindowKey: (chunks: [TextChunk], at: ContinuousClock.Instant)] = [:]
+    private var reads: [WindowKey: (chunks: [TextChunk], title: String?, at: ContinuousClock.Instant)] = [:]
 
     func chunks(
-        of window: WindowKey, outside field: CGRect, at now: ContinuousClock.Instant, since: ContinuousClock.Instant? = nil
+        of window: WindowKey, titled title: String? = nil, outside field: CGRect, at now: ContinuousClock.Instant,
+        since: ContinuousClock.Instant? = nil
     ) -> [TextChunk]? {
-        guard let read = reads[window], now - read.at < Self.lifetime else { return nil }
+        guard let read = reads[window], now - read.at < Self.lifetime, WindowTitle.maySharePage(read.title, title)
+        else { return nil }
         if let since, read.at < since { return nil }
         guard !field.isEmpty else { return read.chunks }
         return read.chunks.filter { !$0.frame.intersects(field) }
@@ -258,9 +277,11 @@ struct WindowReads {
         return now - read.at >= Self.rereadAfter
     }
 
-    mutating func store(_ chunks: [TextChunk], of window: WindowKey, at now: ContinuousClock.Instant) {
+    mutating func store(
+        _ chunks: [TextChunk], of window: WindowKey, titled title: String? = nil, at now: ContinuousClock.Instant
+    ) {
         reads = reads.filter { now - $0.value.at < Self.lifetime }
-        reads[window] = (chunks, now)
+        reads[window] = (chunks, title, now)
     }
 }
 

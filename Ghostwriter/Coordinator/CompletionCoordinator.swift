@@ -57,6 +57,8 @@ final class CompletionCoordinator {
     private var field: FieldSnapshot?
     private var context: SessionContext?
     private var contextTask: Task<SessionContext, Never>?
+    /// The title of the page the context was asked for.
+    private var contextTitle: String?
     private var suggestion: ActiveSuggestion?
     private var deferred: ActiveSuggestion?
     private var suggestionUsed = false
@@ -402,7 +404,14 @@ final class CompletionCoordinator {
             selectionMoved(in: snapshot)
         }
         recorder.update(snapshot)
-        if titleChanged, let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
+        if !WindowTitle.maySharePage(contextTitle, snapshot.windowTitle) {
+            Self.log.info("Reloading context: the window shows another page")
+            hideSuggestion()
+            cancelGeneration()
+            context = nil
+            models.forgetSections()
+            loadContext(for: snapshot)
+        } else if titleChanged, let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
             // Recent contexts are kept: titles also change with edit markers right after focus.
             Self.log.info("Reloading context: the window title changed")
             loadContext(for: snapshot, refreshScreen: true)
@@ -1026,6 +1035,7 @@ final class CompletionCoordinator {
             sessionKey: recorder.key, refreshScreen: refreshScreen
         )
         charactersSinceExamples = 0
+        contextTitle = snapshot.windowTitle
         let task = Task { [memory = services.memory, screen, recentWindows, builder = models.builder] in
             await request.load(memory: memory, screen: screen, recentWindows: recentWindows, builder: builder)
         }
