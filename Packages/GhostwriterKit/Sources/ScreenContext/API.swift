@@ -25,9 +25,12 @@ public actor ScreenContextProvider {
         var window: WindowKey
         var windowFrame: CGRect = .zero
         /// The title is the one the window had while it was read; the address is the one of the request. When the window
-        /// goes to a page with the same title after the snapshot, no request for that page comes and the field keeps
-        /// focus during the read, the text stays under the first page's address.
+        /// goes to a page with the same title after the snapshot, and no request for that page comes, the text
+        /// stays under the first page's address.
         var page: WindowPage
+        /// False when the title could not be read before or after the text, which then serves its own request only.
+        /// Text recognized from a screenshot has its own title check, so it can still be stored for the page.
+        var hasConfirmedPage = true
         var fetchedAt = ContinuousClock.now
     }
 
@@ -43,7 +46,7 @@ public actor ScreenContextProvider {
     }
 
     private let logger = Logger.gw("ScreenContext")
-    private var cache: [FieldID: Entry] = [:]
+    private(set) var cache: [FieldID: Entry] = [:]
     private var scans: [FieldID: (turn: Int, task: Task<Entry, Never>)] = [:]
     private(set) var turns: [FieldID: Turn] = [:]
     private var lastTurn = 0
@@ -89,19 +92,13 @@ public actor ScreenContextProvider {
         let turn = turn(of: snapshot.id, showing: page)
         let running = scans[snapshot.id].flatMap { $0.turn == turn ? $0.task : nil }
         if !options.refresh, let cached = cache[snapshot.id], ContinuousClock.now - cached.fetchedAt < Self.entryLifetime,
-           cached.page.isSame(as: page) {
+           cached.hasConfirmedPage, cached.page.isSame(as: page) {
             if ContinuousClock.now - cached.fetchedAt > Self.freshness, running == nil {
                 _ = startScan(snapshot, options, turn: turn)
             }
             return cached
         }
-        let entry = await (running ?? startScan(snapshot, options, turn: turn)).value
-        // The field lost focus during the read, so the window may have shown another page by then.
-        if Task.isCancelled, turns[snapshot.id]?.number == turn {
-            cache[snapshot.id] = nil
-            turns[snapshot.id] = nil
-        }
-        return entry
+        return await (running ?? startScan(snapshot, options, turn: turn)).value
     }
 
     private func turn(of field: FieldID, showing page: WindowPage) -> Int {
@@ -173,10 +170,11 @@ public actor ScreenContextProvider {
         let key = snapshot.id
         let fieldText = snapshot.textBefore + snapshot.selectedText + snapshot.textAfter
         let scan = await scanWindow(snapshot, fieldText)
-        let page = WindowPage(title: scan?.title, url: snapshot.url), after = WindowPage(title: scan?.titleAfter)
+        let before = WindowPage(title: scan?.title), after = WindowPage(title: scan?.titleAfter)
+        let page = WindowPage(title: before.title ?? after.title ?? snapshot.windowTitle, url: snapshot.url)
         let isOvertaken = turns[key]?.number != turn
         if !isOvertaken { scans[key] = nil }
-        if isOvertaken || (page.title != nil && after.title != nil && !page.hasSameTitle(as: after)) {
+        if isOvertaken || (before.title != nil && after.title != nil && !before.hasSameTitle(as: after)) {
             note("ax: dropped, the window changed its page")
             return Entry(window: WindowKey(pid: snapshot.app.pid, frame: .zero), page: page)
         }
@@ -185,7 +183,8 @@ public actor ScreenContextProvider {
         let windowFrame = scan?.windowFrame ?? .zero
         let entry = Entry(
             axChunks: axChunks, window: WindowKey(pid: snapshot.app.pid, frame: windowFrame),
-            windowFrame: windowFrame, page: page, fetchedAt: now
+            windowFrame: windowFrame, page: page,
+            hasConfirmedPage: page.hasSameTitle(as: before) && page.hasSameTitle(as: after), fetchedAt: now
         )
         let axCharacters = characters(axChunks)
         summary = scan.map {
@@ -203,8 +202,7 @@ public actor ScreenContextProvider {
 
         cache = cache.filter { now - $0.value.fetchedAt < Self.entryLifetime }
         ocrBackoff = ocrBackoff.filter { now - $0.value.retryAt < Self.entryLifetime }
-        // A title that could not be read again says nothing about the page, so that text serves this request only.
-        if page.hasSameTitle(as: after) { cache[key] = entry }
+        cache[key] = entry
         turns = turns.filter { $0.key == key || cache[$0.key] != nil || scans[$0.key] != nil }
         return entry
     }

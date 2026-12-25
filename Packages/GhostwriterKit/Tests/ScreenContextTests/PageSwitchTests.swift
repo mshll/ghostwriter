@@ -166,27 +166,56 @@ private func chunk(_ text: String) -> TextChunk {
         #expect(window.scanCount == 2)
     }
 
-    @Test func aScanWhoseFieldLostFocusIsNotKept() async {
+    private var readingScreenshots: ScreenContextOptions {
+        var options = options
+        options.allowOCR = true
+        options.ocrBelowAXCharacters = 0
+        return options
+    }
+
+    /// The first request is cancelled, as when the field loses focus, and the next one shares its scan.
+    @Test func leavingAndComingBackDuringAScanKeepsTheRecognizedText() async throws {
+        let options = readingScreenshots
         let (gate, release) = AsyncStream<Void>.makeStream()
         let (started, start) = AsyncStream<Void>.makeStream()
         let provider = provider(holding: 1, until: gate, started: start)
         let box = messageBox(title: "Sara")
-        window.show(Self.sara)
-        let left = Task { [options] in await provider.text(for: box, options: options) }
+        window.show(("Sara", "Hi"))
+        let left = Task { await provider.text(for: box, options: options) }
         for await _ in started {}
+        let turn = try #require(await provider.turns[box.id]?.number)
         left.cancel()
+        async let back = provider.text(for: box, options: options)
+        await Task.yield()
         release.finish()
-        _ = await left.value
+        _ = await (left.value, back)
+        #expect(window.scanCount == 1)
+        let entry = try #require(await provider.cache[box.id])
+        await provider.storeRecognized([chunk(Self.sara.message)], of: entry, in: box.id, turn: turn)
+        #expect(await provider.textAfterOCR(for: box, options: options)?.contains("lunch") == true)
+    }
+
+    /// The screenshot has a title check of its own, so title reads that fail around the scan do not lose its text.
+    @Test(arguments: [("Sara", nil), (nil, "Sara"), ("", "Sara"), (nil, nil)] as [(String?, String?)])
+    func aTitleMissedAroundTheScanKeepsTheRecognizedText(_ before: String?, _ after: String?) async throws {
+        let options = readingScreenshots
+        let provider = provider()
+        let box = messageBox(title: "Sara")
+        window.show((before, "Hi"))
+        window.endScans(titled: after)
         _ = await provider.text(for: box, options: options)
-        #expect(window.scanCount == 2)
+        let turn = try #require(await provider.turns[box.id]?.number)
+        let entry = try #require(await provider.cache[box.id])
+        window.show(("Sara", "Hi"))
+        await provider.storeRecognized([chunk(Self.sara.message)], of: entry, in: box.id, turn: turn)
+        #expect(await provider.textAfterOCR(for: box, options: options)?.contains("lunch") == true)
+        #expect(!entry.hasConfirmedPage)
     }
 
     /// Omar's scan ends without a title, or on another page. The late lookup must not fall back to Sara's text.
     @Test(arguments: [nil, "Noor"], [true, false])
     func aLateLookupNeverGetsTheTextOfAnEarlierChat(_ titleAfter: String?, titled: Bool) async throws {
-        var options = options
-        options.allowOCR = true
-        options.ocrBelowAXCharacters = 0
+        let options = readingScreenshots
         let provider = provider()
         let sara = messageBox(title: titled ? "Sara" : "Chat", url: "https://chat.example/Sara")
         let omar = messageBox(title: titled ? "Omar" : "Chat", url: "https://chat.example/Omar")
@@ -208,9 +237,7 @@ private func chunk(_ text: String) -> TextChunk {
 
     @Test(arguments: Switch.allCases)
     func recognizedTextIsKeptOnlyWhileThePageStays(_ change: Switch) async throws {
-        var options = options
-        options.allowOCR = true
-        options.ocrBelowAXCharacters = 0
+        let options = readingScreenshots
         let provider = provider()
         let box = messageBox(title: "Sara")
         window.show(("Sara", "Hi"))
