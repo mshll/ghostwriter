@@ -22,7 +22,12 @@ public struct WindowPage: Sendable {
         url == other.url && hasSameTitle(as: other)
     }
 
-    func hasSameTitle(as other: WindowPage) -> Bool {
+    /// True when a title or address that both sides have differs.
+    func contradicts(_ other: WindowPage) -> Bool {
+        (title != nil && other.title != nil && !hasSameTitle(as: other)) || (url != nil && other.url != nil && url != other.url)
+    }
+
+    private func hasSameTitle(as other: WindowPage) -> Bool {
         title == other.title || title.map(Self.withoutMarkers) == other.title.map(Self.withoutMarkers)
     }
 

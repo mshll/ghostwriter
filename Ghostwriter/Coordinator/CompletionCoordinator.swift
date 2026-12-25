@@ -1689,8 +1689,13 @@ final class CompletionCoordinator {
 
         var id: Int
         var field: FieldID
+        var page: WindowPage
         var revert: Revert
         var expiry: Task<Void, Never>
+
+        func belongs(to snapshot: FieldSnapshot) -> Bool {
+            field == snapshot.id && page.isSame(as: WindowPage(snapshot))
+        }
     }
 
     /// Esc takes back the change while its marks show; any other key, a click or leaving the field keeps it.
@@ -1707,7 +1712,7 @@ final class CompletionCoordinator {
             guard self?.pendingUndo?.id == id else { return }
             self?.clearPendingUndo()
         }
-        pendingUndo = PendingUndo(id: id, field: snapshot.id, revert: revert, expiry: expiry)
+        pendingUndo = PendingUndo(id: id, field: snapshot.id, page: WindowPage(snapshot), revert: revert, expiry: expiry)
         bindKeys(shownBindings)
         let hint = undoHint(for: revert)
         if let badge {
@@ -1749,7 +1754,7 @@ final class CompletionCoordinator {
         clearPendingUndo()
         switch undo.revert {
         case .typed(let edit, let ignoring):
-            guard let snapshot = field, snapshot.id == undo.field,
+            guard let snapshot = field, undo.belongs(to: snapshot),
                   edit.canRevert(textBefore: snapshot.textBefore + typedSinceRead, selectedText: snapshot.selectedText)
             else {
                 Self.log.info("Typo fix undo skipped: the text moved")
@@ -1766,7 +1771,7 @@ final class CompletionCoordinator {
             guard proofreading == nil else { return }
             proofreading = Task { [weak self, tracker] in
                 defer { self?.proofreading = nil }
-                guard let snapshot = await tracker.snapshot(), snapshot.id == undo.field else { return }
+                guard let snapshot = await tracker.snapshot(), undo.belongs(to: snapshot) else { return }
                 await self?.undoProofread(correction, in: snapshot)
             }
         }
@@ -2050,7 +2055,7 @@ final class CompletionCoordinator {
     /// The same trigger again, while the last proofread's marks show, takes it back. `pending` is the undo armed when
     /// the trigger came, before the field read.
     private func proofread(_ snapshot: FieldSnapshot, byTap: Bool, pending: PendingUndo?) async {
-        if let pending, pending.id == pendingUndo?.id, pending.field == snapshot.id, case .proofread(let correction) = pending.revert {
+        if let pending, pending.id == pendingUndo?.id, pending.belongs(to: snapshot), case .proofread(let correction) = pending.revert {
             clearPendingUndo()
             await undoProofread(correction, in: snapshot)
             return
