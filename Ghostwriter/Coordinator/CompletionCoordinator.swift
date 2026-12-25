@@ -89,8 +89,8 @@ final class CompletionCoordinator {
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
-    /// The proofread is looking for errors and has not changed the field yet.
-    private var isFindingErrors = false
+    /// The proofread has not changed the field yet.
+    private var isProofreadPending = false
     private var notice: Task<Void, Never>?
     private var contextStagings = 0
     private var isRenewingPins = false
@@ -621,7 +621,7 @@ final class CompletionCoordinator {
     /// the suggestion request that waits in the engine, so no suggestion shows until the last step.
     private func cancelChecks() {
         typoCheck?.cancel()
-        if isFindingErrors { proofreading?.cancel() }
+        if isProofreadPending { proofreading?.cancel() }
     }
 
     /// Accept keys can fire before the field read that follows a keystroke, so the suggestion and the
@@ -2041,8 +2041,8 @@ final class CompletionCoordinator {
         }
         showNotice(.busy, in: snapshot, for: nil)
         let outcome: Corrector.Outcome
-        isFindingErrors = true
-        defer { isFindingErrors = false }
+        isProofreadPending = true
+        defer { isProofreadPending = false }
         do {
             outcome = try await Corrector().corrections(
                 in: scope.text, language: language, propose: propose, score: score,
@@ -2057,13 +2057,7 @@ final class CompletionCoordinator {
             showNotice(Badge("Proofread failed", icon: .alert), in: snapshot)
             return
         }
-        guard !Task.isCancelled, let latest = await tracker.snapshot(), latest.id == snapshot.id,
-              latest.textBefore == snapshot.textBefore, latest.textAfter == snapshot.textAfter,
-              latest.selectedText == snapshot.selectedText else {
-            Self.log.info("Proofread skipped: the field changed")
-            hideNotice()
-            return
-        }
+        guard let latest = await unchanged(snapshot) else { return }
         if let error = outcome.proposerError {
             Self.log.info("Proofread without a rewrite to propose edits: \(error.localizedDescription, privacy: .public)")
         }
@@ -2073,8 +2067,8 @@ final class CompletionCoordinator {
             showNotice(failed ? Badge("Proofread failed", icon: .alert) : Badge("No errors", icon: .check), in: latest)
             return
         }
-        isFindingErrors = false
-        guard await keysReleased(in: latest) else { return }
+        guard await keysReleased(in: latest), await unchanged(latest) != nil else { return }
+        isProofreadPending = false
         let correction = Correction(scope: scope, edits: outcome.edits)
         let applied = await perform(
             EditPlan.steps(for: outcome.edits, caret: scope.caret), on: scope.text, caret: scope.caret,
@@ -2088,7 +2082,19 @@ final class CompletionCoordinator {
         markChanged(correction.changedWords, filled: true, in: after)
     }
 
+    /// The field as it reads now, or nil when its text or selection changed or the proofread was cancelled.
+    private func unchanged(_ snapshot: FieldSnapshot) async -> FieldSnapshot? {
+        guard let latest = await tracker.snapshot(), !Task.isCancelled, latest.hasSameText(as: snapshot) else {
+            Self.log.info("Proofread skipped: the field changed")
+            hideNotice()
+            return nil
+        }
+        return latest
+    }
+
     private func undoProofread(_ correction: Correction, in snapshot: FieldSnapshot) async {
+        isProofreadPending = true
+        defer { isProofreadPending = false }
         guard let undo = correction.undo(textBefore: snapshot.textBefore, textAfter: snapshot.textAfter, selectedText: snapshot.selectedText)
         else {
             Self.log.info("Proofread undo skipped: the text moved")
@@ -2096,9 +2102,9 @@ final class CompletionCoordinator {
         }
         hideAll()
         cancelGeneration()
-        guard await keysReleased(in: snapshot),
-              await perform(undo.steps, on: undo.text, caret: undo.caret, collapsingSelection: false, in: snapshot)
-        else { return }
+        guard await keysReleased(in: snapshot), await unchanged(snapshot) != nil else { return }
+        isProofreadPending = false
+        guard await perform(undo.steps, on: undo.text, caret: undo.caret, collapsingSelection: false, in: snapshot) else { return }
         showNotice(Badge("Undone", icon: .undo), in: snapshot)
     }
 
@@ -2262,6 +2268,10 @@ final class CompletionCoordinator {
 
     private func keysReleased(in snapshot: FieldSnapshot) async -> Bool {
         guard await TextInserter.waitForModifierRelease() else {
+            guard !Task.isCancelled else {
+                hideNotice()
+                return false
+            }
             Self.log.info("Proofread skipped: modifier keys stayed down")
             showNotice(Badge("Release keys", icon: .alert), in: snapshot)
             return false

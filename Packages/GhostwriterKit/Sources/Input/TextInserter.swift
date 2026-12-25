@@ -66,12 +66,12 @@ public enum TextInserter {
     }
 
     /// Keys posted while the user still holds a shortcut's modifiers act as shortcuts: Command-Delete deletes
-    /// the whole line. Returns false if the modifiers are still down at the timeout.
+    /// the whole line. Returns false if the modifiers are still down at the timeout, or once the task is cancelled.
     public static func waitForModifierRelease(timeout: Duration = .seconds(3)) async -> Bool {
         let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
         let deadline = ContinuousClock.now + timeout
         while !CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty {
-            guard ContinuousClock.now < deadline else { return false }
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
             await pause(.milliseconds(20))
         }
         return true
