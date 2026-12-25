@@ -1493,7 +1493,7 @@ final class CompletionCoordinator {
 
     private func typoScorer(
         for snapshot: FieldSnapshot, before textBefore: String, after suffix: String
-    ) async -> (@Sendable (String) async throws -> Double)? {
+    ) async -> TypoJudge.Score? {
         guard case .ready = appState.modelStatus, let builder = models.builder else { return nil }
         var before = snapshot
         before.textBefore = textBefore
@@ -1501,14 +1501,8 @@ final class CompletionCoordinator {
         let prompt = await buildPrompt(for: before, context: await currentContext(), mode: .inline, builder: builder)
         let engine = services.engine
         let (text, partial) = (prompt.text, prompt.partialWord)
-        return { candidate in
-            let scored = try await engine.score(prompt: text, continuation: partial + candidate + suffix)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        return { candidates in try await engine.logprobs(of: candidates.map { partial + $0 + suffix }, after: text) }
     }
-
-    private struct UnscoredContinuation: Error {}
 
     /// Underlines the misspelled words and shows the text as it reads fixed, in a card below the caret's line.
     private func showTypos(_ fixes: [TypoFix], in snapshot: FieldSnapshot) -> Bool {
@@ -2071,11 +2065,7 @@ final class CompletionCoordinator {
     private func correctionScorer() async -> EditVerifier.Score? {
         guard case .ready = appState.modelStatus else { return nil }
         let engine = services.engine
-        return { before, continuation in
-            let scored = try await engine.score(prompt: before, continuation: continuation)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        return { before, continuations in try await engine.logprobs(of: continuations, after: before) }
     }
 
     /// Marks the corrected text before the caret, from the first corrected word, as inserted, so it is not saved

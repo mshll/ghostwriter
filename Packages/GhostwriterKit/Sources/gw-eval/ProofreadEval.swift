@@ -155,11 +155,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     }
     if options.latencyOnly {
         let engine = try await engine()
-        let score: EditVerifier.Score = { before, continuation in
-            let scored = try await engine.score(prompt: before, continuation: continuation)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        let score: EditVerifier.Score = { before, continuations in try await engine.logprobs(of: continuations, after: before) }
         try await measureCorrectorLatency(rows, textAfter: options.textAfter, score: score)
         try await measureCorrectorLatency(rows, textAfter: options.textAfter, score: score, title: "base model where it has examples") { language in
             appProposer(engine: engine, lookahead: options.lookahead, language: language)
@@ -168,11 +164,7 @@ func evaluateProofread(_ options: Options, set: URL) async throws {
     }
     if FileManager.default.fileExists(atPath: options.model.path) {
         let engine = try await engine()
-        let score: EditVerifier.Score = { before, continuation in
-            let scored = try await engine.score(prompt: before, continuation: continuation)
-            guard scored.characters > 0 else { throw UnscoredContinuation() }
-            return scored.logprob
-        }
+        let score: EditVerifier.Score = { before, continuations in try await engine.logprobs(of: continuations, after: before) }
         for (index, row) in rows.enumerated() {
             guard let text = row.text else { continue }
             if let output = proposals[row.id]?.output {
@@ -331,10 +323,10 @@ func measureCorrectorLatency(
 ) async throws {
     let corrector = Corrector(textAfterLimit: textAfter)
     let calls = Mutex<(count: Int, milliseconds: Double)>((0, 0))
-    let counted: EditVerifier.Score = { before, continuation in
+    let counted: EditVerifier.Score = { before, continuations in
         let start = ContinuousClock.now
-        defer { calls.withLock { $0 = ($0.count + 1, $0.milliseconds + milliseconds(since: start)) } }
-        return try await score(before, continuation)
+        defer { calls.withLock { $0 = ($0.count + continuations.count, $0.milliseconds + milliseconds(since: start)) } }
+        return try await score(before, continuations)
     }
     func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
     _ = try? await proposer("en").propose("Warm up the model with a short sentence.")

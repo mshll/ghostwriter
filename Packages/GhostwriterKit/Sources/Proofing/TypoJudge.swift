@@ -40,20 +40,21 @@ public struct TypoJudge: Sendable {
         self.autoFixGap = autoFixGap
     }
 
-    /// - Parameter score: The log probability of the text, a candidate word followed by the same suffix for every
-    ///   candidate, as the continuation of the text before the word. Nil when no model is loaded.
-    public func judge(
-        _ misspelling: Misspelling, score: (@Sendable (String) async throws -> Double)?
-    ) async -> Judgment {
+    /// The log probability of each candidate word, followed by the same suffix for every candidate, as the
+    /// continuation of the text before the word; nil for one that could not be scored.
+    public typealias Score = @Sendable ([String]) async throws -> [Double?]
+
+    /// - Parameter score: Nil when no model is loaded.
+    public func judge(_ misspelling: Misspelling, score: Score?) async -> Judgment {
         guard let first = misspelling.guesses.first else { return Judgment(verdict: .keep, margin: nil) }
         guard let score else { return Judgment(verdict: .offer(first), margin: nil) }
         do {
-            let typed = try await score(misspelling.word)
-            var scored: [(word: String, logprob: Double)] = []
-            for guess in misspelling.guesses.prefix(Self.scoredGuesses) {
-                scored.append((guess, try await score(guess)))
+            let guesses = misspelling.guesses.prefix(Self.scoredGuesses)
+            let logprobs = try await score([misspelling.word] + guesses).compactMap { $0 }
+            guard logprobs.count == guesses.count + 1, let typed = logprobs.first else {
+                return Judgment(verdict: .offer(first), margin: nil)
             }
-            scored.sort { $0.logprob > $1.logprob }
+            let scored = zip(guesses, logprobs.dropFirst()).map { (word: $0, logprob: $1) }.sorted { $0.logprob > $1.logprob }
             guard let best = scored.first else { return Judgment(verdict: .keep, margin: nil) }
             let margin = best.logprob - typed
             let lead = scored.count > 1 ? best.logprob - scored[1].logprob : .infinity

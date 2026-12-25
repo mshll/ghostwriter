@@ -127,7 +127,7 @@ public struct Corrector {
     /// `score` with `sentenceStart` read before the text.
     static func score(_ score: @escaping EditVerifier.Score, after sentenceStart: String) -> EditVerifier.Score {
         guard !sentenceStart.isEmpty else { return score }
-        return { before, continuation in try await score(sentenceStart + before, continuation) }
+        return { before, continuations in try await score(sentenceStart + before, continuations) }
     }
 
     /// The edits with at least `margin`, or `agreedMargin` where the other source proposes the same edit.

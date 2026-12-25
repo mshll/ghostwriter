@@ -10,11 +10,7 @@ import Proofing
 func evaluateSentenceStart(_ rows: [ProofreadRow], options: Options) async throws {
     let engine = try await Harness.load(options).engine
     let lookahead = options.lookahead
-    let score: EditVerifier.Score = { before, continuation in
-        let scored = try await engine.score(prompt: before, continuation: continuation)
-        guard scored.characters > 0 else { throw UnscoredContinuation() }
-        return scored.logprob
-    }
+    let score: EditVerifier.Score = { before, continuations in try await engine.logprobs(of: continuations, after: before) }
     enum Variant: String, CaseIterable {
         case none = "no sentence start", keptCase = "first letter's case kept", proposerOnly = "sentence start, proposer only"
         case sentenceStart = "sentence start read"
