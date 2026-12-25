@@ -23,11 +23,7 @@ struct TypoRow: Decodable {
 }
 
 func loadTypoRows(from url: URL, kinds: Set<String>, limit: Int?) throws -> [TypoRow] {
-    let decoder = JSONDecoder()
-    let rows = try String(contentsOf: url, encoding: .utf8)
-        .split(whereSeparator: \.isNewline)
-        .filter { !$0.allSatisfy(\.isWhitespace) }
-        .map { try decoder.decode(TypoRow.self, from: Data($0.utf8)) }
+    let rows = try decodeLines(TypoRow.self, from: url)
         .filter { kinds.contains($0.kind) }
     return limit.map { Array(rows.prefix($0)) } ?? rows
 }
@@ -222,12 +218,7 @@ func evaluateTypos(_ options: Options, set: URL) async throws {
     )
     printTypoReport(results: results, configs: configs, latency: latency)
 
-    if let json = options.json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(TypoReport(model: options.model.lastPathComponent, configs: configs, latency: latency, rows: results)).write(to: json)
-        print("wrote \(json.path)")
-    }
+    try writeJSON(TypoReport(model: options.model.lastPathComponent, configs: configs, latency: latency, rows: results), to: options.json)
 }
 
 func printTypoReport(results: [TypoResult], configs: [TypoConfig], latency: TypoLatency) {
