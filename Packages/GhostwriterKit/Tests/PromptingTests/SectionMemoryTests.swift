@@ -51,7 +51,7 @@ private func randomDraft(using random: inout SeededGenerator) -> String {
 private func randomBudgets(using random: inout SeededGenerator) -> PromptBudgets {
     var budgets = PromptBudgets()
     guard Bool.random(using: &random) else { return budgets }
-    for section in [\PromptBudgets.screen, \.clipboard, \.recentWindow, \.examples, \.before, \.beforeSlack, \.after, \.instructions] {
+    for section in [\PromptBudgets.screen, \.clipboard, \.recentWindow, \.examples, \.before, \.beforeSlack, \.beforeGrace, \.after, \.instructions] {
         budgets[keyPath: section] = Int.random(in: 0...200, using: &random)
     }
     budgets.total = Int.random(in: 0...800, using: &random)
@@ -101,7 +101,8 @@ private func fullContext(_ name: String = "first") -> PromptContext {
             let expected = fresh.build(context)
             #expect(built == expected)
             #expect(built.text.utf8.elementsEqual(expected.text.utf8))
-            context.beforeAnchor = built.beforeAnchor
+            context.pins = built.pins
+            context.renewsPins = built.isOutdated && Bool.random(using: &random)
         }
     }
 
@@ -166,7 +167,7 @@ private func fullContext(_ name: String = "first") -> PromptContext {
         let builder = makeBuilder()
         let budgets = builder.budgets
         _ = builder.build(PromptContext(appName: "Mail", textBefore: String(repeating: "Some words. ", count: 9_000)))
-        let reach = (budgets.before + budgets.beforeSlack) * SectionFitter.maxCharactersPerToken + 1
+        let reach = (budgets.before + budgets.beforeSlack + budgets.beforeGrace) * SectionFitter.maxCharactersPerToken + 1
         #expect(builder.memory.recall().before.source.count == reach)
     }
 

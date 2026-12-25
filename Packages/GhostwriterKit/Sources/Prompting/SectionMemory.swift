@@ -86,21 +86,34 @@ struct RememberedExamples {
 
 /// The cut text before the caret. It leaves out the word being typed, so it stays the same until that word ends.
 struct RememberedBefore {
+    private struct Key {
+        var held: PromptPins.Start?
+        var budget = 0
+        var slack = 0
+        var grace = 0
+
+        func matches(_ other: Key) -> Bool {
+            guard budget == other.budget, slack == other.slack, grace == other.grace else { return false }
+            return switch (held, other.held) {
+            case (nil, nil), (.whole, .whole): true
+            case (.anchor(let one), .anchor(let two)): one.hasSameBytes(as: two)
+            default: false
+            }
+        }
+    }
+
     private(set) var source = ""
-    private var anchor: String?
-    private var budget = 0
-    private var slack = 0
-    private var fitted: (text: String, anchor: String?) = ("", nil)
+    private var key = Key()
+    private var fitted = EndCut()
 
     mutating func fit(
-        _ text: Substring, budget: Int, slack: Int, anchor: String?, _ fitter: SectionFitter
-    ) -> (text: String, anchor: String?) {
-        let source = String(text.suffix(SectionFitter.reach(budget: budget, slack: slack)))
-        let isSame = budget == self.budget && slack == self.slack && source.hasSameBytes(as: self.source)
-            && (anchor ?? "").hasSameBytes(as: self.anchor ?? "")
-        if isSame, (anchor == nil) == (self.anchor == nil) { return fitted }
-        fitted = fitter.fitEnd(source[...], budget: budget, slack: slack, anchor: anchor)
-        (self.source, self.anchor, self.budget, self.slack) = (source, anchor, budget, slack)
+        _ text: Substring, budget: Int, slack: Int, grace: Int, held: PromptPins.Start?, _ fitter: SectionFitter
+    ) -> EndCut {
+        let source = String(text.suffix(SectionFitter.reach(budget: budget, slack: slack, grace: grace)))
+        let key = Key(held: held, budget: budget, slack: slack, grace: grace)
+        if key.matches(self.key), source.hasSameBytes(as: self.source) { return fitted }
+        fitted = fitter.fitEnd(source[...], budget: budget, slack: slack, grace: grace, held: held)
+        (self.source, self.key) = (source, key)
         return fitted
     }
 }

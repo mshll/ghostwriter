@@ -31,6 +31,8 @@ The replay's clock advances by the measured time of each unit, so other work on 
 
 The replay drops punctuation-only remainders when typing through suggestions, as the app does. `wait50` and `wait95` measure gaps until a suggestion appears, including gaps cut short at the end of a passage. `ready100` counts keystrokes with a suggestion already visible or a gap of at most 100 ms. It does not check whether that suggestion matches the reference.
 
+The replay stages a renewed prompt as the app does when the cut or the changing lines are outdated. `--before-grace 0 --lines-grace 0` makes those changes in place. The line `engine answers` gives the time from each request to the engine's first answer to it or to a later request, whether or not a suggestion was already visible.
+
 `right` and `whole` look at each shown phrase when its first word is accepted: the share of its words that match the reference, and the share of phrases that match as a whole. `--unsure-chance` sets how likely a word must be to show, and `--stop-lookahead` how long the search goes on; a larger value searches longer.
 
 `gw-eval --help` lists every option. `--json out.json` saves each row's result.
