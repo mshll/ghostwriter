@@ -39,8 +39,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
             title: "Ghostwriter Settings",
             content: SettingsView(navigation: settingsNavigation)
                 .environment(\.replayOnboarding) { [weak self] in self?.showOnboarding() },
-            style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            autosaveName: nil
+            style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         )
         window.toolbarStyle = .unified
         window.contentMinSize = NSSize(width: SettingsView.width, height: 480)
@@ -80,8 +79,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         let window = whatsNewWindow ?? makeWindow(
             title: "What's New in Ghostwriter",
             content: WhatsNewView { [weak self] in self?.whatsNewWindow?.close() },
-            style: [.titled, .closable, .fullSizeContentView],
-            autosaveName: nil
+            style: [.titled, .closable, .fullSizeContentView]
         )
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -125,9 +123,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
             .environment(services.snippets)
     }
 
-    private func makeWindow(
-        title: String, content: some View, style: NSWindow.StyleMask, autosaveName: String?
-    ) -> NSWindow {
+    private func makeWindow(title: String, content: some View, style: NSWindow.StyleMask) -> NSWindow {
         let controller = NSHostingController(rootView: environment(content))
         controller.sceneBridgingOptions = [.title, .toolbars]
         let window = NSWindow(contentViewController: controller)
@@ -136,9 +132,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
-        if let autosaveName {
-            window.setFrameAutosaveName(autosaveName)
-        }
         return window
     }
 }

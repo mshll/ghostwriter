@@ -359,7 +359,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         services.appRules.setRecordWriting(false, for: app.bundleID)
         do {
-            try services.memory?.eraseWriting(bundleID: app.bundleID)
+            try services.eraseWriting(bundleID: app.bundleID)
         } catch {
             Self.log.error("Erasing writing for \(app.bundleID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             NSAlert(error: error).runModal()

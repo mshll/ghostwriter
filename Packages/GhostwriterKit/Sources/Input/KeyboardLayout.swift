@@ -66,7 +66,7 @@ public enum KeyboardLayout {
     }
 
     @MainActor
-    static func characters(for keyCode: UInt16) -> String? {
+    public static func characters(for keyCode: UInt16) -> String? {
         withCurrentLayout { translate(keyCode, carbonModifiers: 0, layout: $0) } ?? nil
     }
 
@@ -145,27 +145,5 @@ extension HotKey {
         Self.modifierPairs.reduce(into: []) { flags, pair in
             if modifiers & UInt32(pair.1) != 0 { flags.insert(pair.0) }
         }
-    }
-
-    private static let keyNames: [Int: String] = [
-        kVK_Tab: "⇥", kVK_Return: "↩", kVK_ANSI_KeypadEnter: "⌤", kVK_Escape: "⎋",
-        kVK_Delete: "⌫", kVK_ForwardDelete: "⌦", kVK_Space: "Space",
-        kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
-        kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
-        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
-        kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
-        kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17",
-        kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
-    ]
-
-    @MainActor
-    public var displayString: String {
-        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        let prefix = symbols.filter { modifierFlags.contains($0.0) }.map(\.1).joined()
-        let code = UInt16(truncatingIfNeeded: keyCode)
-        let key = Self.keyNames[Int(keyCode)]
-            ?? KeyboardLayout.characters(for: code)?.uppercased()
-            ?? "Key \(keyCode)"
-        return prefix + key
     }
 }

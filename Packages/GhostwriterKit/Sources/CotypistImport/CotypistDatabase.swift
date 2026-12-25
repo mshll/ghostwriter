@@ -2,11 +2,10 @@ import Foundation
 import GRDB
 import GWCore
 import Memory
-import Prompting
 import SQLCipher
 import os
 
-/// Reads writing history and per-app settings from a decrypted Cotypist database.
+/// Reads writing history, without its languages, and per-app settings from a decrypted Cotypist database.
 enum CotypistDatabase {
     enum Failure: Error, Equatable {
         case deserializeFailed(Int32)
@@ -57,7 +56,6 @@ enum CotypistDatabase {
                 domain: app?.url.flatMap(URL.init(string:))?.host(),
                 fieldLabel: field?.label,
                 text: text,
-                language: LanguageDetector.dominantLanguage(of: text),
                 updatedAt: updatedAt
             )
         }

@@ -148,7 +148,7 @@ final class Preferences {
     }
 
     var acceptWordKey: HotKey {
-        get { value(\.acceptWordKey, default: HotKey(keyCode: HotKey.tabKeyCode)) }
+        get { value(\.acceptWordKey, default: .tab) }
         set { setValue(newValue, \.acceptWordKey) }
     }
 
@@ -359,10 +359,6 @@ final class Preferences {
             }
         }
     }
-}
-
-extension HotKey {
-    static let tabKeyCode: UInt32 = 48
 }
 
 protocol PreferenceValue {

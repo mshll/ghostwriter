@@ -3,8 +3,6 @@ import Input
 import SwiftUI
 
 struct HotKeyRecorder: View {
-    private static let escapeKeyCode: UInt32 = 53
-
     @Binding var hotKey: HotKey
     @State private var isRecording = false
     @State private var monitor: Any?
@@ -29,8 +27,8 @@ struct HotKeyRecorder: View {
     private func startRecording() {
         isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let recorded = HotKey(event: event)
-            if recorded != HotKey(keyCode: Self.escapeKeyCode) {
+            let recorded = HotKey(keyCode: event.keyCode, modifierFlags: event.modifierFlags)
+            if recorded != .escape {
                 hotKey = recorded
             }
             stopRecording()

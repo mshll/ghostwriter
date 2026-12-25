@@ -2,14 +2,20 @@ import Foundation
 import GWCore
 
 public struct PromptBuilder: Sendable {
-    public var counter: any TokenCounting
+    public let counter: any TokenCounting
     public var budgets: PromptBudgets
     public var includeAfterText = true
     public var timeZone = TimeZone.autoupdatingCurrent
+    private(set) var memory = SectionMemory()
 
     public init(counter: any TokenCounting, budgets: PromptBudgets = PromptBudgets()) {
         self.counter = counter
         self.budgets = budgets
+    }
+
+    /// Drops the remembered sections. A build already running keeps the old ones until it returns.
+    public mutating func forgetSections() {
+        memory = SectionMemory()
     }
 
     public func build(_ context: PromptContext) -> BuiltPrompt {
@@ -20,22 +26,23 @@ public struct PromptBuilder: Sendable {
 
         let afterSource = context.mode == .inline && includeAfterText
             ? Self.afterCaretExcerpt(context.textAfter) : ""
-        let examples = context.examples.map(Self.trimmed).filter { !$0.isEmpty }
-        let exampleTokens = examples.map { fitter.measure($0[...], limit: budgets.examples) }
-        let separatorTokens = counter.countTokens(PromptText.exampleSeparator)
-        let examplesDemand = exampleTokens.reduce(0, +) + separatorTokens * max(0, examples.count - 1)
-        let clipboard = Self.trimmed(context.clipboard ?? "")
-        let screen = Self.trimmed(context.screenText ?? "")
-        let recent = Self.trimmed(context.recentWindow?.text ?? "")
-        let recentTokens = context.recentWindow?.tokens ?? fitter.measure(recent[...], limit: budgets.recentWindow)
+        var sections = memory.recall()
+        sections.instructions.follow(context.instructions ?? "")
+        sections.examples.follow(context.examples)
+        sections.screen.follow(context.screenText ?? "")
+        sections.clipboard.follow(context.clipboard ?? "")
+        sections.recentWindow.follow(context.recentWindow?.text ?? "")
+        sections.after.follow(afterSource)
+        let recentTokens = context.recentWindow?.tokens
+            ?? sections.recentWindow.tokens(limit: budgets.recentWindow, fitter)
 
         let allocation = BudgetAllocator.allocate(
             demands: [
                 budgets.before,
                 budgets.after,
-                min(examplesDemand, budgets.examples),
-                min(fitter.measure(screen[...], limit: budgets.screen), budgets.screen),
-                min(fitter.measure(clipboard[...], limit: budgets.clipboard), budgets.clipboard),
+                min(sections.examples.demand(limit: budgets.examples, fitter), budgets.examples),
+                min(sections.screen.tokens(limit: budgets.screen, fitter), budgets.screen),
+                min(sections.clipboard.tokens(limit: budgets.clipboard, fitter), budgets.clipboard),
                 min(recentTokens, budgets.recentWindow),
             ],
             priorities: [0, 0, 1, 1, 2, 3],
@@ -43,19 +50,22 @@ public struct PromptBuilder: Sendable {
             step: budgets.step
         )
 
-        let instructions = fitter.fit(Self.trimmed(context.instructions ?? "")[...], budget: budgets.instructions, keep: .start)
+        let instructions = sections.instructions.fit(budget: budgets.instructions, keep: .start, fitter)
         let environment = EnvironmentLines.make(for: context)
         let volatile = EnvironmentLines.volatile(for: context, language: language, timeZone: timeZone)
-        let pickedExamples = Self.pack(examples, tokens: exampleTokens, separatorTokens: separatorTokens, budget: allocation[2], fitter: fitter)
-        let screenSection = fitter.fit(screen[...], budget: allocation[3], keep: .end)
-        let clipboardSection = fitter.fit(clipboard[...], budget: allocation[4], keep: .start)
+        let pickedExamples = sections.examples.pack(budget: allocation[2], limit: budgets.examples, fitter)
+        let screenSection = sections.screen.fit(budget: allocation[3], keep: .end, fitter)
+        let clipboardSection = sections.clipboard.fit(budget: allocation[4], keep: .start, fitter)
         let recentSection = (context.recentWindow?.tokens ?? .max) <= allocation[5]
-            ? recent : fitter.fit(recent[...], budget: allocation[5], keep: .start)
-        let after = fitter.fit(afterSource[...], budget: allocation[1], keep: .start)
+            ? sections.recentWindow.text : sections.recentWindow.fit(budget: allocation[5], keep: .start, fitter)
+        let after = sections.after.fit(budget: allocation[1], keep: .start, fitter)
         let typedText = Self.plainTrailingSpaces(typed.head).drop(while: \.isWhitespace)
         let (before, beforeAnchor) = context.mode == .inline
-            ? fitter.fitEnd(typedText, budget: allocation[0], slack: budgets.beforeSlack, anchor: context.beforeAnchor)
+            ? sections.before.fit(
+                typedText, budget: allocation[0], slack: budgets.beforeSlack, anchor: context.beforeAnchor, fitter
+            )
             : (fitter.fit(typedText, budget: allocation[0], keep: .end), nil)
+        memory.remember(sections)
 
         var text = PromptText.preamble
         if !instructions.isEmpty { text += PromptText.instructionsLabel + instructions + "\n\n" }

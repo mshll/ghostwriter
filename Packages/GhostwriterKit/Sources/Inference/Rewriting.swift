@@ -26,12 +26,12 @@ extension Session {
         }
         let maxTokens = min(maxTokens, room)
         var stats = GenerationStats()
-        try prefill(promptTokens, abort: abort, stats: &stats)
+        let width = max(0, min(lookahead, context.batchCapacity - 1))
+        try prefill(promptTokens, reserve: maxTokens + width + 1, abort: abort, stats: &stats)
         guard let sequence = allocateSequence() else { throw InferenceError.decodeFailed(-1) }
         defer { releaseSequence(sequence) }
         context.copySequence(Self.baseSequence, to: sequence)
 
-        let width = max(0, min(lookahead, context.batchCapacity - 1))
         var output: [UInt8] = []
         var tokens: [Int32] = []
         var cursor = 0
