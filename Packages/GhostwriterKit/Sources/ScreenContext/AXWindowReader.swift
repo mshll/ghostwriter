@@ -9,6 +9,8 @@ struct AXWindowScan: Sendable {
     var elapsedMs: Double
     var hitBudget: Bool
     var title: String?
+    /// The title once the text was read. Another one means the window changed its page meanwhile.
+    var titleAfter: String?
     var urls: [URL] = []
 }
 
@@ -47,6 +49,19 @@ enum AXWindowReader {
                     pid: window.pid, start: window.element, caret: nil, field: .zero, fieldText: "", budget: budget
                 )
                 continuation.resume(returning: walker.run())
+            }
+        }
+    }
+
+    static func focusedWindowTitle(of pid: pid_t) async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let timeout = AXScanBudget().messagingTimeout
+                let app = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(app, timeout)
+                let window = focusedWindow(of: app, timeout: timeout)?.window
+                if let window { AXUIElementSetMessagingTimeout(window, timeout) }
+                continuation.resume(returning: window.flatMap { copyString($0, kAXTitleAttribute) })
             }
         }
     }
@@ -130,20 +145,16 @@ private struct Walker {
         } else {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, budget.messagingTimeout)
-            focused = copyElement(app, kAXFocusedUIElementAttribute)
-            if let focused { AXUIElementSetMessagingTimeout(focused, budget.messagingTimeout) }
-            guard let found = copyElement(app, kAXFocusedWindowAttribute)
-                ?? focused.flatMap({ copyElement($0, kAXWindowAttribute) })
-            else { return nil }
-            window = found
+            guard let found = focusedWindow(of: app, timeout: budget.messagingTimeout) else { return nil }
+            focused = found.element
+            window = found.window
         }
         AXUIElementSetMessagingTimeout(window, budget.messagingTimeout)
         let windowFrame = frame(of: window) ?? .zero
-        var title: String?
+        let title = copyString(window, kAXTitleAttribute)
         var urls: [URL] = []
         if anchorsAtTop {
             caret = CGRect(x: windowFrame.minX, y: windowFrame.minY, width: max(windowFrame.width, 1), height: 1)
-            title = copyString(window, kAXTitleAttribute)
             urls += [copyURL(window, kAXDocumentAttribute)].compactMap { $0 }
         }
 
@@ -220,7 +231,8 @@ private struct Walker {
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return AXWindowScan(
             windowFrame: windowFrame, chunks: paragraphs(from: fragments),
-            nodesVisited: visited, elapsedMs: elapsed, hitBudget: hitBudget, title: title, urls: urls
+            nodesVisited: visited, elapsedMs: elapsed, hitBudget: hitBudget, title: title,
+            titleAfter: copyString(window, kAXTitleAttribute), urls: urls
         )
     }
 
@@ -316,6 +328,13 @@ private struct Walker {
         guard let info = read(element) else { return nil }
         return info.frame
     }
+}
+
+private func focusedWindow(of app: AXUIElement, timeout: Float) -> (window: AXUIElement, element: AXUIElement?)? {
+    let element = copyElement(app, kAXFocusedUIElementAttribute)
+    if let element { AXUIElementSetMessagingTimeout(element, timeout) }
+    let window = copyElement(app, kAXFocusedWindowAttribute) ?? element.flatMap { copyElement($0, kAXWindowAttribute) }
+    return window.map { ($0, element) }
 }
 
 private func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {

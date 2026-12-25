@@ -57,6 +57,8 @@ final class CompletionCoordinator {
     private var field: FieldSnapshot?
     private var context: SessionContext?
     private var contextTask: Task<SessionContext, Never>?
+    /// The page the context was asked for.
+    private var contextPage: WindowPage?
     private var suggestion: ActiveSuggestion?
     private var deferred: ActiveSuggestion?
     private var suggestionUsed = false
@@ -402,7 +404,9 @@ final class CompletionCoordinator {
             selectionMoved(in: snapshot)
         }
         recorder.update(snapshot)
-        if titleChanged, let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
+        if replaceContextOfAnotherPage(for: snapshot) {
+            hideSuggestion()
+        } else if titleChanged, let context, ContinuousClock.now - context.loadedAt > Self.contextReloadAge {
             // Recent contexts are kept: titles also change with edit markers right after focus.
             Self.log.info("Reloading context: the window title changed")
             loadContext(for: snapshot, refreshScreen: true)
@@ -1014,6 +1018,18 @@ final class CompletionCoordinator {
 
     // MARK: Context
 
+    /// An app can show another chat or page around the field that has focus. True when the context was of another one.
+    @discardableResult
+    private func replaceContextOfAnotherPage(for snapshot: FieldSnapshot) -> Bool {
+        guard contextPage?.isSame(as: WindowPage(snapshot)) == false else { return false }
+        Self.log.info("Reloading context: the window shows another page")
+        cancelGeneration()
+        context = nil
+        models.forgetSections()
+        loadContext(for: snapshot)
+        return true
+    }
+
     private func loadContext(for snapshot: FieldSnapshot, refreshScreen: Bool = false) {
         let rule = rule(for: snapshot)
         let request = ContextRequest(
@@ -1026,6 +1042,7 @@ final class CompletionCoordinator {
             sessionKey: recorder.key, refreshScreen: refreshScreen
         )
         charactersSinceExamples = 0
+        contextPage = WindowPage(snapshot)
         let task = Task { [memory = services.memory, screen, recentWindows, builder = models.builder] in
             await request.load(memory: memory, screen: screen, recentWindows: recentWindows, builder: builder)
         }
@@ -1126,13 +1143,13 @@ final class CompletionCoordinator {
     }
 
     private func refreshExamplesIfNeeded(for snapshot: FieldSnapshot) {
-        guard context != nil, charactersSinceExamples > Self.examplesRefreshCharacters else { return }
+        guard context != nil, let session = contextTask, charactersSinceExamples > Self.examplesRefreshCharacters else { return }
         charactersSinceExamples = 0
         let limit = Self.exampleLimits[preferences.personalizationStrength]
         Task { [weak self, memory = services.memory, key = recorder.key] in
             let erasures = memory?.erasureCount ?? 0
             let examples = await ContextRequest.examples(for: snapshot, limit: limit, excluding: key, memory: memory)
-            guard let self, self.field?.id == snapshot.id, let session = self.contextTask, var next = self.context,
+            guard let self, self.contextTask == session, var next = self.context,
                   next.examples != examples || next.erasureCount != erasures else { return }
             next.examples = examples
             next.erasureCount = erasures
@@ -1672,8 +1689,13 @@ final class CompletionCoordinator {
 
         var id: Int
         var field: FieldID
+        var page: WindowPage
         var revert: Revert
         var expiry: Task<Void, Never>
+
+        func belongs(to snapshot: FieldSnapshot) -> Bool {
+            field == snapshot.id && page.isSame(as: WindowPage(snapshot))
+        }
     }
 
     /// Esc takes back the change while its marks show; any other key, a click or leaving the field keeps it.
@@ -1690,7 +1712,7 @@ final class CompletionCoordinator {
             guard self?.pendingUndo?.id == id else { return }
             self?.clearPendingUndo()
         }
-        pendingUndo = PendingUndo(id: id, field: snapshot.id, revert: revert, expiry: expiry)
+        pendingUndo = PendingUndo(id: id, field: snapshot.id, page: WindowPage(snapshot), revert: revert, expiry: expiry)
         bindKeys(shownBindings)
         let hint = undoHint(for: revert)
         if let badge {
@@ -1732,7 +1754,7 @@ final class CompletionCoordinator {
         clearPendingUndo()
         switch undo.revert {
         case .typed(let edit, let ignoring):
-            guard let snapshot = field, snapshot.id == undo.field,
+            guard let snapshot = field, undo.belongs(to: snapshot),
                   edit.canRevert(textBefore: snapshot.textBefore + typedSinceRead, selectedText: snapshot.selectedText)
             else {
                 Self.log.info("Typo fix undo skipped: the text moved")
@@ -1749,7 +1771,7 @@ final class CompletionCoordinator {
             guard proofreading == nil else { return }
             proofreading = Task { [weak self, tracker] in
                 defer { self?.proofreading = nil }
-                guard let snapshot = await tracker.snapshot(), snapshot.id == undo.field else { return }
+                guard let snapshot = await tracker.snapshot(), undo.belongs(to: snapshot) else { return }
                 await self?.undoProofread(correction, in: snapshot)
             }
         }
@@ -1921,6 +1943,7 @@ final class CompletionCoordinator {
     private func startOnDemand(for snapshot: FieldSnapshot, mode: CompletionRequest.Mode) {
         if field?.id != snapshot.id { focusMoved(to: snapshot) }
         field = snapshot
+        replaceContextOfAnotherPage(for: snapshot)
         typedSinceRead = ""
         editedSinceRead = false
         hideAll()
@@ -2032,7 +2055,7 @@ final class CompletionCoordinator {
     /// The same trigger again, while the last proofread's marks show, takes it back. `pending` is the undo armed when
     /// the trigger came, before the field read.
     private func proofread(_ snapshot: FieldSnapshot, byTap: Bool, pending: PendingUndo?) async {
-        if let pending, pending.id == pendingUndo?.id, pending.field == snapshot.id, case .proofread(let correction) = pending.revert {
+        if let pending, pending.id == pendingUndo?.id, pending.belongs(to: snapshot), case .proofread(let correction) = pending.revert {
             clearPendingUndo()
             await undoProofread(correction, in: snapshot)
             return
@@ -2040,6 +2063,7 @@ final class CompletionCoordinator {
         clearPendingUndo()
         if field?.id != snapshot.id { focusMoved(to: snapshot) }
         field = snapshot
+        replaceContextOfAnotherPage(for: snapshot)
         lastTyping = nil
         hideAll()
         cancelGeneration()
@@ -2112,9 +2136,10 @@ final class CompletionCoordinator {
         markChanged(correction.changedWords, filled: true, in: after)
     }
 
-    /// The field as it reads now, or nil when its text or selection changed or the proofread was cancelled.
+    /// The field as it reads now, or nil when its text, selection or page changed or the proofread was cancelled.
     private func unchanged(_ snapshot: FieldSnapshot) async -> FieldSnapshot? {
-        guard let latest = await tracker.snapshot(), !Task.isCancelled, latest.hasSameText(as: snapshot) else {
+        guard let latest = await tracker.snapshot(), !Task.isCancelled, latest.hasSameText(as: snapshot),
+              WindowPage(latest).isSame(as: WindowPage(snapshot)) else {
             Self.log.info("Proofread skipped: the field changed")
             hideNotice()
             return nil
