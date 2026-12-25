@@ -87,6 +87,8 @@ final class CompletionCoordinator {
     private var permissionTimer: Timer?
     private var shortcutTasks: [Task<Void, Never>] = []
     private var proofreading: Task<Void, Never>?
+    /// The proofread is looking for errors and has not changed the field yet.
+    private var isFindingErrors = false
     private var notice: Task<Void, Never>?
     private var contextStagings = 0
     private var isRenewingPins = false
@@ -538,6 +540,9 @@ final class CompletionCoordinator {
         if selectionActions.isPassive {
             selectionActions.dismiss()
         }
+        if [.character, .deleteBackward, .deleteForward, .returnKey, .tab].contains(event.kind) {
+            cancelChecks()
+        }
         switch event.kind {
         case .character:
             lastTyping = .now
@@ -598,6 +603,13 @@ final class CompletionCoordinator {
         case .other:
             break
         }
+    }
+
+    /// Typing makes the result of a proofread or typo check useless, but not the work: each scoring or rewrite step ends
+    /// the suggestion request that waits in the engine, so no suggestion shows until the last step.
+    private func cancelChecks() {
+        typoCheck?.cancel()
+        if isFindingErrors { proofreading?.cancel() }
     }
 
     /// Accept keys can fire before the field read that follows a keystroke, so the suggestion and the
@@ -1976,6 +1988,8 @@ final class CompletionCoordinator {
         }
         showNotice(.busy, in: snapshot, for: nil)
         let outcome: Corrector.Outcome
+        isFindingErrors = true
+        defer { isFindingErrors = false }
         do {
             outcome = try await Corrector().corrections(
                 in: scope.text, language: language, propose: propose, score: score,
@@ -2006,6 +2020,7 @@ final class CompletionCoordinator {
             showNotice(failed ? Badge("Proofread failed", icon: .alert) : Badge("No errors", icon: .check), in: latest)
             return
         }
+        isFindingErrors = false
         guard await keysReleased(in: latest) else { return }
         let correction = Correction(scope: scope, edits: outcome.edits)
         let applied = await perform(
