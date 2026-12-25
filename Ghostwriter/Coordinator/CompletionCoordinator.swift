@@ -17,6 +17,7 @@ final class CompletionCoordinator {
     nonisolated private static let log = Logger.gw("Coordinator")
     nonisolated private static let signposter = OSSignposter(logger: log)
     private static let typingWindow: Duration = .milliseconds(1500)
+    private static let longestSwapDelay: Duration = .seconds(10)
     private static let deletePause: Duration = .milliseconds(400)
     private static let autoSelectionDelay: Duration = .milliseconds(350)
     private static let briefPause: Duration = .seconds(4)
@@ -966,12 +967,36 @@ final class CompletionCoordinator {
         let previous = context?.screenText?.count ?? 0
         guard contextTask == session, var next = context, text.count > previous else { return }
         next.screenText = text
-        let pins = await stage(next)
-        guard contextTask == session, context != nil else { return }
-        context?.screenText = text
-        if let pins { context?.pins = pins }
-        models.forgetSections()
+        guard await swapIn(next, session: session, change: { $0.screenText = text }) else { return }
         Self.log.info("Swapped in screen text from OCR: \(previous, privacy: .public) -> \(text.count, privacy: .public) chars")
+    }
+
+    /// Makes a change that only improves the context, `next` being the current context with that change. When its
+    /// prompt could not be staged beside the one in use, waits for a pause in typing, so that no key press waits for
+    /// the decode, but at most `longestSwapDelay`. Returns false when the field's context was loaded anew meanwhile.
+    private func swapIn(
+        _ next: SessionContext, session: Task<SessionContext, Never>, change: (inout SessionContext) -> Void
+    ) async -> Bool {
+        let pins = await stage(next, besideOnly: true)
+        if pins == nil { await typingPause(within: Self.longestSwapDelay) }
+        guard contextTask == session, var changed = context else { return false }
+        change(&changed)
+        if let pins { changed.pins = pins }
+        context = changed
+        models.forgetSections()
+        if pins == nil { prewarm() }
+        return true
+    }
+
+    private func typingPause(within limit: Duration) async {
+        let deadline = ContinuousClock.now + limit
+        while isTyping, let lastTyping, ContinuousClock.now < deadline {
+            do {
+                try await Task.sleep(until: min(lastTyping + Self.typingWindow, deadline), clock: .continuous)
+            } catch {
+                return
+            }
+        }
     }
 
     /// Decodes the prompt `next` gives the focused field beside the one in use, a few dozen tokens at a time
@@ -979,11 +1004,11 @@ final class CompletionCoordinator {
     /// skipped. Callers keep the current context, whose prompt the engine serves meanwhile, until this returns,
     /// so no keystroke waits for the new context's decode (about a second for a screenful of text). The staged
     /// prompt has new pins, which the caller takes over with the context.
-    private func stage(_ next: SessionContext) async -> PromptPins? {
+    private func stage(_ next: SessionContext, besideOnly: Bool = false) async -> PromptPins? {
         contextStagings += 1
         defer { contextStagings -= 1 }
         guard let current = field, let prompt = await renewedPrompt(for: current, context: next),
-              await stage(prompt) else { return nil }
+              await stage(prompt, besideOnly: besideOnly) else { return nil }
         return prompt.pins
     }
 
@@ -1019,16 +1044,15 @@ final class CompletionCoordinator {
         Task { [weak self, memory = services.memory, key = recorder.key] in
             let erasures = memory?.erasureCount ?? 0
             let examples = await ContextRequest.examples(for: snapshot, limit: limit, excluding: key, memory: memory)
-            guard let self, self.field?.id == snapshot.id, var next = self.context,
+            guard let self, self.field?.id == snapshot.id, let session = self.contextTask, var next = self.context,
                   next.examples != examples || next.erasureCount != erasures else { return }
             next.examples = examples
             next.erasureCount = erasures
-            let pins = await self.stage(next)
-            guard self.field?.id == snapshot.id, self.context != nil else { return }
-            if let pins { self.context?.pins = pins }
-            self.context?.examples = examples
-            self.context?.erasureCount = erasures
-            self.models.forgetSections()
+            let swapped = await self.swapIn(next, session: session) {
+                $0.examples = memory?.erasureCount ?? 0 == erasures ? examples : []
+                $0.erasureCount = erasures
+            }
+            guard swapped else { return }
             Self.log.info("Swapped in \(examples.count, privacy: .public) refreshed examples")
         }
     }
