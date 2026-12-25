@@ -124,6 +124,14 @@ extension KeyEvent {
         )
     }
 
+    /// Command-V, also with Shift or Option. When the key gives no Latin letter, as on some layouts, its position
+    /// tells.
+    public var isPaste: Bool {
+        guard kind == .shortcut, NSEvent.ModifierFlags(rawValue: modifiers).contains(.command) else { return false }
+        let letter = characters.lowercased()
+        return ("a"..."z").contains(letter) ? letter == "v" : Int(keyCode) == kVK_ANSI_V
+    }
+
     /// The device-independent bits of `CGEventFlags` share their positions with `NSEvent.ModifierFlags`.
     static func modifiers(from flags: CGEventFlags) -> UInt {
         UInt(flags.rawValue) & NSEvent.ModifierFlags.deviceIndependentFlagsMask.rawValue

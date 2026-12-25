@@ -93,6 +93,8 @@ public struct FieldSnapshot: Sendable, Hashable {
     /// The field holds more text before or after what was read: the read text starts or ends inside a paragraph.
     public var textBeforeIsCut = false
     public var textAfterIsCut = false
+    /// The selection is too long to read, and `selectedText` is empty.
+    public var selectionIsOmitted = false
     /// The field breaks long lines onto the next one, as a text area does, rather than scrolling sideways. A growing
     /// composer can still be one line tall.
     public var wrapsLines = false
@@ -143,6 +145,9 @@ public struct FieldSnapshot: Sendable, Hashable {
     public func hasSameText(as other: FieldSnapshot) -> Bool {
         id == other.id && textBefore == other.textBefore && selectedText == other.selectedText && textAfter == other.textAfter
     }
+
+    /// False when the field holds text that was not read, so an empty snapshot does not mean an empty field.
+    public var showsWholeText: Bool { !textBeforeIsCut && !textAfterIsCut && !selectionIsOmitted }
 
     public var isMidLine: Bool {
         guard let next = textAfter.first else { return false }

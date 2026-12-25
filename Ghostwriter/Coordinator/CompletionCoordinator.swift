@@ -560,13 +560,14 @@ final class CompletionCoordinator {
         switch event.kind {
         case .character:
             lastTyping = .now
-            let isFollowed = followsTyping(in: tracker.keyboardFocusPID())
+            let focus = tracker.keyboardFocusPID()
+            let isFollowed = followsTyping(in: focus)
             if isFollowed {
                 typedTail = String((typedTail + event.characters).suffix(64))
             } else {
                 forgetTyped()
             }
-            recorder.typed(event.characters.count)
+            recordTyped(event.characters.count, in: focus)
             charactersSinceExamples += event.characters.count
             // An input method turns keys into other text, so only the field read shows what was typed.
             switch InputSource.current {
@@ -614,6 +615,7 @@ final class CompletionCoordinator {
             // The arrows pick among the input method's candidates.
             scheduleRefresh()
         case .navigation, .shortcut:
+            if event.isPaste { recordTyped(0, in: tracker.keyboardFocusPID()) }
             typedTail = ""
             lastTyping = nil
             hideAll()
@@ -635,6 +637,16 @@ final class CompletionCoordinator {
     private func followsTyping(in pid: pid_t?) -> Bool {
         guard let app = field?.app, app.pid == pid else { return false }
         return suggestionSwitch.isOnEverywhere && suggestionSwitch.isOn(in: app.bundleID)
+    }
+
+    /// Where fields are not followed, the recorder learns only that something was written in the app, never what.
+    private func recordTyped(_ count: Int, in pid: pid_t?) {
+        guard let pid else { return }
+        if isOnEverywhere, field?.app.pid == pid {
+            recorder.typed(count)
+        } else if !isOnEverywhere || !suggestionSwitch.isOn(in: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "") {
+            recorder.wroteUnfollowed(in: pid)
+        }
     }
 
     private func forgetTyped() {
