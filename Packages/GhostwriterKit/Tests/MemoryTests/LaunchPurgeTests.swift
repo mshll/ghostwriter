@@ -46,7 +46,7 @@ private func expectOnlyKeptWriting(in store: MemoryStore) throws {
 }
 
 @Suite struct LaunchPurge {
-    private func withStore(_ body: (MemoryStore) async throws -> Void) async throws {
+    private func withStore(retention: MemoryStore.Retention = retention, _ body: (MemoryStore) async throws -> Void) async throws {
         let folder = URL.temporaryDirectory.appending(path: "launch-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer {
@@ -97,6 +97,30 @@ private func expectOnlyKeptWriting(in store: MemoryStore) throws {
         #expect(visible == kept)
         try store.purge(now: .now)
         #expect(try keys(store) == kept)
+    }
+
+    @Test(arguments: [true, false]) func aRefreshDuringASavesPurgeDoesNotKeepWhatThePurgeDeletes(imports: Bool) async throws {
+        try await withStore(retention: MemoryStore.Retention(interval: 0)) { store in
+            await store.purgeInBackground().value
+            try insert([stored[4]], into: store)
+            #expect(try store.followers(language: nil, limit: 8)["marmalade"]?["expired"] != nil)
+            try await store.writer.write { db in
+                db.add(function: DatabaseFunction("refresh_now", argumentCount: 0) { _ in
+                    store.refreshFollowers()
+                    return nil
+                })
+                try db.execute(sql: """
+                    CREATE TEMP TRIGGER refresh AFTER DELETE ON main.writing_sessions WHEN old.key = 'expired'
+                    BEGIN SELECT refresh_now(); END
+                    """)
+            }
+            if imports {
+                try store.importSessions([session("new", topics[0])])
+            } else {
+                try store.upsertSession(session("new", topics[0]))
+            }
+            #expect(try store.followers(language: nil, limit: 8)["marmalade"]?["expired"] == nil)
+        }
     }
 
     @Test func aFailedPurgeKeepsItsWritingHiddenUntilTheNextOne() async throws {

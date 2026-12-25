@@ -29,9 +29,13 @@ extension MemoryStore {
         }
     }
 
+    /// Does nothing when no writing was saved since the last refresh.
     public func refreshFollowers() {
         followersBuilding.withLock { _ in
-            let keys = state.withLock { Array($0.followers.keys) }
+            let keys = state.withLock { state in
+                defer { state.savedSinceRefresh = false }
+                return state.savedSinceRefresh ? Array(state.followers.keys) : []
+            }
             guard !keys.isEmpty else { return }
             do {
                 install(try buildFollowers(for: keys))
