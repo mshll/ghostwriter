@@ -90,6 +90,8 @@ public struct FieldSnapshot: Sendable, Hashable {
     public var composingLength: Int?
     /// The width of one column of a terminal's character grid.
     public var cellWidth: CGFloat?
+    /// A terminal reports its cursor apart from its text, so a read can show new text with the old caret.
+    public var caretLagsText = false
     /// The field holds more text before or after what was read: the read text starts or ends inside a paragraph.
     public var textBeforeIsCut = false
     public var textAfterIsCut = false

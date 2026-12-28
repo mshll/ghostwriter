@@ -249,7 +249,7 @@ struct TerminalAgentPrompt: Equatable {
         return lead.enumerated().allSatisfy { $0.offset == prefix.indent || $0.element == " " }
     }
 
-    private static func isRule(_ text: String) -> Bool {
+    static func isRule(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         return trimmed.count >= minRuleLength && trimmed.allSatisfy(horizontals.contains)
     }

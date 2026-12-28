@@ -317,7 +317,7 @@ struct FieldReader {
         }
         diagnostics.textPath = prompt.textPath
         diagnostics.caretSource = prompt.caretSource
-        return .field(FieldSnapshot(
+        var snapshot = FieldSnapshot(
             id: FieldID(pid: app.identity.pid, elementHash: element.cfHash),
             app: app.identity,
             textBefore: prompt.textBefore,
@@ -330,7 +330,9 @@ struct FieldReader {
             windowTitle: context.windowTitle,
             transcript: prompt.transcript,
             cellWidth: prompt.cellWidth
-        ))
+        )
+        snapshot.caretLagsText = prompt.caretLagsText
+        return .field(snapshot)
     }
 
     private func style(_ context: FieldContext, text: ExtractedText) throws(AXFailure) -> FieldStyle {
