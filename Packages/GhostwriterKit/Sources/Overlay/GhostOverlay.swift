@@ -64,7 +64,11 @@ public final class GhostOverlay {
             backgrounds.sample(snapshot)
             snapshot.style.backgroundColor = backgrounds.color(for: snapshot)
         }
-        let font = fonts.font(for: snapshot.style, caretHeight: caret.height)
+        let hostFont = fonts.font(for: snapshot.style, caretHeight: caret.height, cellWidth: snapshot.cellWidth)
+        // Inside a line the ghost's font also redraws the field's own text.
+        let font = snapshot.isMidLine ? hostFont : fonts.font(
+            for: snapshot.style, caretHeight: caret.height, cellWidth: snapshot.cellWidth, scale: appearance.textScale
+        )
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font.font,
             .foregroundColor: Self.ghostColor(snapshot.style, appearance: appearance),
@@ -72,10 +76,10 @@ public final class GhostOverlay {
         let placed: (NSAttributedString, GhostPlacement)? =
             if !inline {
                 besideFieldText(text, snapshot: snapshot, font: font)
-            } else if multiline || GhostLayout.runsPastLineEnd(text, snapshot: snapshot, screen: screen, font: font.font) {
-                multilineText(text, snapshot: snapshot, screen: screen, font: font, attributes: attributes, hint: hint)
+            } else if multiline || GhostLayout.runsPastLineEnd(text, snapshot: snapshot, screen: screen, font: font.font, hostFont: hostFont.font) {
+                multilineText(text, snapshot: snapshot, screen: screen, font: font, hostFont: hostFont, attributes: attributes, hint: hint)
             } else {
-                singleLineText(text, snapshot: snapshot, screen: screen, font: font, attributes: attributes, hint: hint)
+                singleLineText(text, snapshot: snapshot, screen: screen, font: font, hostFont: hostFont, attributes: attributes, hint: hint)
             }
         guard let (string, placement) = placed else {
             hide()
@@ -285,6 +289,7 @@ public final class GhostOverlay {
         snapshot: FieldSnapshot,
         screen: CGRect,
         font: GhostFont,
+        hostFont: GhostFont,
         attributes: [NSAttributedString.Key: Any],
         hint: String?
     ) -> (NSAttributedString, GhostPlacement)? {
@@ -293,7 +298,7 @@ public final class GhostOverlay {
             field: snapshot.fieldFrame,
             screen: screen,
             direction: snapshot.direction,
-            font: font
+            font: font, hostFont: hostFont
         ) else { return nil }
         var attributes = attributes
         attributes[.paragraphStyle] = GhostLayout.singleLineParagraph(snapshot.direction)
@@ -421,6 +426,7 @@ public final class GhostOverlay {
         snapshot: FieldSnapshot,
         screen: CGRect,
         font: GhostFont,
+        hostFont: GhostFont,
         attributes: [NSAttributedString.Key: Any],
         hint: String?
     ) -> (NSAttributedString, GhostPlacement)? {
@@ -431,7 +437,7 @@ public final class GhostOverlay {
             screen: screen,
             direction: snapshot.direction
         ) else { return nil }
-        let inset = GhostLayout.lineStartInset(snapshot, range: range, font: font.font)
+        let inset = GhostLayout.lineStartInset(snapshot, range: range, font: hostFont.font)
         let paragraph = GhostLayout.multilineParagraph(
             caret: caret,
             range: range,

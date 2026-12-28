@@ -39,6 +39,7 @@ enum AppScope: String, CaseIterable, Identifiable {
 final class Preferences {
     static let keyPrefix = "ghostwriter."
     static let personalizationRange = 0...5
+    static let textScaleRange = 0.6...1.4
     private static let log = Logger.gw("Preferences")
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -140,6 +141,11 @@ final class Preferences {
     var overlayOpacity: Double {
         get { value(\.overlayOpacity, default: 0.45) }
         set { setValue(newValue, \.overlayOpacity) }
+    }
+
+    var overlayTextScale: Double {
+        get { min(max(value(\.overlayTextScale, default: 1), Self.textScaleRange.lowerBound), Self.textScaleRange.upperBound) }
+        set { setValue(newValue, \.overlayTextScale) }
     }
 
     var acceptFullKey: HotKey {

@@ -1221,6 +1221,7 @@ final class CompletionCoordinator {
         acceptWatchdog = nil
         var appearance = overlay.appearance
         appearance.opacity = preferences.overlayOpacity
+        appearance.textScale = preferences.overlayTextScale
         overlay.appearance = appearance
         let wraps = next.kind == .draft || (!snapshot.isMidLine && snapshot.fieldFrame.height > snapshot.caretRect.height * 2.5)
         let shown = if case .typos(let fixes) = next.kind {

@@ -3,6 +3,8 @@ import GWCore
 
 public struct OverlayAppearance: Sendable, Hashable {
     public var opacity: Double = 0.45
+    /// Ghost text size relative to the field's text.
+    public var textScale: Double = 1
     public var useFieldColor: Bool = true
 
     public init() {}

@@ -320,6 +320,35 @@ import Testing
         }
     }
 
+    @Test func ghostSizeFollowsTheFieldAndTheChosenScale() {
+        let reported = FieldStyle(fontSize: 16)
+        #expect(FontCache.size(for: reported, caretHeight: 30, cellWidth: 7.5) == 16)
+        #expect(FontCache.size(for: reported, caretHeight: 30, scale: 1.25) == 20)
+        #expect(FontCache.size(for: FieldStyle(), caretHeight: 30, cellWidth: 7.5) == 12)
+        #expect(FontCache.size(for: FieldStyle(), caretHeight: 20) == 15.5)
+    }
+
+    @Test func ghostTallerThanItsRowIsNotCut() throws {
+        let row = CGRect(x: 100, y: 40, width: 300, height: 15)
+        let caret = CGRect(x: 150, y: 40, width: 1, height: 15)
+        let host = FontCache().font(for: FieldStyle(), caretHeight: 15, cellWidth: 7.5)
+        let tall = FontCache().font(for: FieldStyle(), caretHeight: 15, cellWidth: 7.5, scale: 1.4)
+        let placed = try #require(GhostLayout.singleLine(
+            caret: caret, field: row, screen: screen, direction: .leftToRight, font: tall, hostFont: host
+        ))
+        #expect(tall.lineHeight > row.height)
+        #expect(placed.textClip.minY <= placed.textRect.minY && placed.textClip.maxY >= placed.textRect.minY + tall.lineHeight)
+    }
+
+    @Test func unscaledGhostStaysInsideATightField() throws {
+        let tight = CGRect(x: 100, y: 40, width: 300, height: 12)
+        let caret = CGRect(x: 150, y: 40, width: 1, height: 12)
+        let placed = try #require(GhostLayout.singleLine(
+            caret: caret, field: tight, screen: screen, direction: .leftToRight, font: font, hostFont: font
+        ))
+        #expect(font.lineHeight > tight.height && placed.textClip.height == tight.height)
+    }
+
     @Test func fieldWeightAndSlantApply() {
         let style = FieldStyle(fontSize: 16, isBold: true, isItalic: true)
         let georgia = FontCache().font(for: FieldStyle(fontName: "Georgia", fontSize: 16, isBold: true), caretHeight: 18).font
