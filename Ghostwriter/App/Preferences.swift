@@ -39,6 +39,7 @@ enum AppScope: String, CaseIterable, Identifiable {
 final class Preferences {
     static let keyPrefix = "ghostwriter."
     static let personalizationRange = 0...5
+    static let suggestionPauseRange = 0.0...1.5
     private static let log = Logger.gw("Preferences")
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -140,6 +141,12 @@ final class Preferences {
     var overlayOpacity: Double {
         get { value(\.overlayOpacity, default: 0.45) }
         set { setValue(newValue, \.overlayOpacity) }
+    }
+
+    /// Seconds without a keystroke before a suggestion shows.
+    var suggestionPause: Double {
+        get { min(max(value(\.suggestionPause, default: 0), Self.suggestionPauseRange.lowerBound), Self.suggestionPauseRange.upperBound) }
+        set { setValue(newValue, \.suggestionPause) }
     }
 
     var acceptFullKey: HotKey {
