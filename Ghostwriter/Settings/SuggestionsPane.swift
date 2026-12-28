@@ -53,7 +53,18 @@ struct SuggestionsPane: View {
                     }
                     .frame(width: 200)
                 }
-                SuggestionPreview(opacity: preferences.overlayOpacity)
+                SettingRow(SuggestionsSetting.textSize) {
+                    HStack {
+                        Text(preferences.overlayTextScale.formatted(.percent.precision(.fractionLength(0))))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Slider(value: $preferences.overlayTextScale, in: Preferences.textScaleRange, step: 0.05) {
+                            Text("Suggestion text size")
+                        }
+                        .frame(width: 200)
+                    }
+                }
+                SuggestionPreview(opacity: preferences.overlayOpacity, textScale: preferences.overlayTextScale)
                 SettingRow(SuggestionsSetting.keyHint, isOn: $preferences.showsAcceptKeyHint)
             } header: {
                 Text("Appearance")
@@ -92,14 +103,15 @@ struct SuggestionsPane: View {
 
 private struct SuggestionPreview: View {
     let opacity: Double
+    let textScale: Double
 
     var body: some View {
-        Text("Thanks for the update, I\u{2019}ll \(Text("send the revised draft tomorrow.").foregroundStyle(.primary.opacity(opacity)))")
+        Text("Thanks for the update, I\u{2019}ll \(Text("send the revised draft tomorrow.").font(.system(size: NSFont.systemFontSize * textScale)).foregroundStyle(.primary.opacity(opacity)))")
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
             .background(.background, in: .rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
-            .accessibilityLabel("Preview of a suggestion at the chosen opacity")
+            .accessibilityLabel("Preview of a suggestion at the chosen opacity and size")
     }
 }
 
@@ -130,7 +142,7 @@ extension CompletionLength {
 
 enum SuggestionsSetting: SettingKey {
     case showSuggestions, length, insideText, drafts, punctuation, space, escape
-    case emoji, opacity, keyHint, onDemand, shorterOnBattery, smallerModel, tryIt
+    case emoji, opacity, textSize, keyHint, onDemand, shorterOnBattery, smallerModel, tryIt
 
     var text: SettingText {
         switch self {
@@ -142,6 +154,7 @@ enum SuggestionsSetting: SettingKey {
         case .space: SettingText("Take the space after the next word", keywords: ["accept"])
         case .escape: SettingText("When you press Escape", keywords: ["esc", "dismiss", "pause", "hide"])
         case .emoji: SettingText("Suggest emoji", subtitle: "Type a colon and a word, for example :smile, to pick an emoji.", keywords: ["colon", "smile"])
+        case .textSize: SettingText("Suggestion text size", subtitle: "100% matches the text you type.", keywords: ["font", "bigger", "smaller", "scale", "appearance"])
         case .opacity: SettingText("Suggestion opacity", keywords: ["transparency", "ghost", "grey", "gray", "appearance"])
         case .keyHint: SettingText("Show the accept key after a suggestion", keywords: ["tab", "hint", "keycap", "hide"])
         case .onDemand: SettingText("Only suggest when asked", subtitle: "Suggestions appear only when you press the Suggest Now shortcut.", keywords: ["battery", "power", "on demand"])

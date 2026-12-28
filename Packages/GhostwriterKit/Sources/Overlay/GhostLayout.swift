@@ -22,10 +22,10 @@ final class FontCache {
     private var fonts: [Key: GhostFont] = [:]
     private let layoutManager = NSLayoutManager()
 
-    func font(for style: FieldStyle, caretHeight: CGFloat) -> GhostFont {
+    func font(for style: FieldStyle, caretHeight: CGFloat, cellWidth: CGFloat? = nil, scale: Double = 1) -> GhostFont {
         let key = Key(
             name: style.fontName,
-            size: Self.size(for: style, caretHeight: caretHeight),
+            size: Self.size(for: style, caretHeight: caretHeight, cellWidth: cellWidth, scale: scale),
             isBold: style.isBold,
             isItalic: style.isItalic,
             lineLayout: style.lineLayout
@@ -43,9 +43,14 @@ final class FontCache {
         return ghost
     }
 
-    static func size(for style: FieldStyle, caretHeight: CGFloat) -> CGFloat {
-        let raw = style.fontSize.map { CGFloat($0) } ?? (caretHeight > 0 ? caretHeight * 0.78 : NSFont.systemFontSize)
-        return (min(max(raw, 6), 200) * 2).rounded() / 2
+    private static let monospacedAdvance = NSFont.monospacedSystemFont(ofSize: 100, weight: .regular).maximumAdvancement.width / 100
+
+    /// A terminal reports no font size, but its cell is as wide as one character.
+    static func size(for style: FieldStyle, caretHeight: CGFloat, cellWidth: CGFloat? = nil, scale: Double = 1) -> CGFloat {
+        let raw = style.fontSize.map { CGFloat($0) }
+            ?? cellWidth.map { $0 / monospacedAdvance }
+            ?? (caretHeight > 0 ? caretHeight * 0.78 : NSFont.systemFontSize)
+        return (min(max(raw * scale, 6), 200) * 2).rounded() / 2
     }
 
     static func withTraits(_ font: NSFont, bold: Bool, italic: Bool) -> NSFont {
@@ -145,7 +150,8 @@ enum GhostLayout {
         field: CGRect,
         screen: CGRect,
         direction: WritingDirection,
-        font: GhostFont
+        font: GhostFont,
+        hostFont: GhostFont? = nil
     ) -> GhostPlacement? {
         guard let range = horizontalRange(caret: caret, field: field, screen: screen, direction: direction)
         else { return nil }
@@ -159,8 +165,11 @@ enum GhostLayout {
         let clipWidth = max(frame.width - fieldEdgeInset, 0)
         let clipX = direction == .leftToRight ? 0 : frame.width - clipWidth
         let fieldKnown = field.height >= 1
-        let clipTop = fieldKnown ? min(max(field.minY - frame.minY, 0), frame.height) : 0
-        let clipBottom = fieldKnown ? max(min(field.maxY - frame.minY, frame.height), clipTop) : frame.height
+        // Text enlarged past the host's own may stick out of a tight field.
+        let hostHeight = max(hostFont?.lineHeight ?? font.lineHeight, field.height)
+        let overhang = max((font.lineHeight - hostHeight) / 2, 0).rounded(.up)
+        let clipTop = fieldKnown ? min(max(field.minY - overhang - frame.minY, 0), frame.height) : 0
+        let clipBottom = fieldKnown ? max(min(field.maxY + overhang - frame.minY, frame.height), clipTop) : frame.height
         return GhostPlacement(
             frame: frame,
             textRect: CGRect(x: textX, y: lineTop - top, width: unbounded, height: unbounded),
@@ -196,12 +205,14 @@ enum GhostLayout {
         return snapshot.direction == .leftToRight ? range.upperBound - margin - caretX : caretX - range.lowerBound - margin
     }
 
-    static func runsPastLineEnd(_ text: String, snapshot: FieldSnapshot, screen: CGRect, font: NSFont) -> Bool {
+    static func runsPastLineEnd(
+        _ text: String, snapshot: FieldSnapshot, screen: CGRect, font: NSFont, hostFont: NSFont? = nil
+    ) -> Bool {
         guard wrapsLines(snapshot), let range = horizontalRange(
                   caret: snapshot.caretRect, field: snapshot.fieldFrame, screen: screen, direction: snapshot.direction
               )
         else { return false }
-        return textWidth(text, font: font) > roomOnLine(snapshot, range: range, font: font)
+        return textWidth(text, font: font) > roomOnLine(snapshot, range: range, font: hostFont ?? font)
     }
 
     /// The words of `text` that fit between the caret and the end of a single-line placement's clip.
