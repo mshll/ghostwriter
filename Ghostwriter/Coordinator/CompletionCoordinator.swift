@@ -84,6 +84,8 @@ final class CompletionCoordinator {
     private var keyCommitPending = false
     private var editedSinceRead = false
     private var terminalSpaces: (visible: String, spaces: String)?
+    private var suggestionsWaitUntil: ContinuousClock.Instant?
+    private var pauseEnd: Task<Void, Never>?
     private var deleteSettle: Task<Void, Never>?
     private var charactersSinceExamples = 0
     private var acceptWatchdog: Task<Void, Never>?
@@ -564,6 +566,7 @@ final class CompletionCoordinator {
         switch event.kind {
         case .character:
             lastTyping = .now
+            holdSuggestionsForPause()
             let focus = tracker.keyboardFocusPID()
             let isFollowed = followsTyping(in: focus)
             if isFollowed {
@@ -588,6 +591,7 @@ final class CompletionCoordinator {
             scheduleRefresh()
         case .deleteBackward, .deleteForward:
             lastTyping = .now
+            holdSuggestionsForPause()
             editedSinceRead = true
             terminalSpaces = nil
             typedTail = String(typedTail.dropLast())
@@ -602,11 +606,13 @@ final class CompletionCoordinator {
         case .returnKey where keyComposition.isActive:
             // Return commits the composition. The text often stays as it was, so the next read may show no change.
             lastTyping = .now
+            holdSuggestionsForPause()
             keyComposition.committed()
             keyCommitPending = true
             scheduleRefresh()
         case .returnKey, .tab:
             if isComposing { lastTyping = .now }
+            holdSuggestionsForPause()
             typedTail = ""
             editedSinceRead = true
             hideSuggestion()
@@ -656,6 +662,47 @@ final class CompletionCoordinator {
     private func forgetTyped() {
         typedTail = ""
         typedSinceRead = ""
+    }
+
+    /// Suggestions keep following the typed text unseen, so the one for the final text is ready when the pause ends.
+    private func holdSuggestionsForPause() {
+        pauseEnd?.cancel()
+        let pause = preferences.suggestionPause
+        guard pause > 0 else {
+            suggestionsWaitUntil = nil
+            return
+        }
+        let end = ContinuousClock.now + .seconds(pause)
+        suggestionsWaitUntil = end
+        if let current = suggestion, current.kind == .completion, current.isDrawn {
+            suggestion?.isDrawn = false
+            suggestion?.isRest = true
+            overlay.hide()
+            bindKeys([])
+        }
+        pauseEnd = Task { [weak self] in
+            do {
+                try await Task.sleep(until: end, clock: .continuous)
+            } catch {
+                return
+            }
+            // A key pressed as the pause ended cancels too late to stop the sleep.
+            guard !Task.isCancelled else { return }
+            self?.showHeldSuggestion()
+        }
+    }
+
+    /// While typed text is still missing from the field, the read that brings it shows the suggestion.
+    private func showHeldSuggestion() {
+        suggestionsWaitUntil = nil
+        guard let current = suggestion, current.kind == .completion, !current.isDrawn, typedSinceRead.isEmpty,
+              let field, let next = current.advanced(to: field.textBefore) else { return }
+        show(next, in: field)
+    }
+
+    private func showSuggestionsAtOnce() {
+        pauseEnd?.cancel()
+        suggestionsWaitUntil = nil
     }
 
     /// Accept keys can fire before the field read that follows a keystroke, so the suggestion and the
@@ -1219,6 +1266,12 @@ final class CompletionCoordinator {
     private func show(_ next: ActiveSuggestion, in snapshot: FieldSnapshot) {
         acceptWatchdog?.cancel()
         acceptWatchdog = nil
+        if next.kind == .completion, let suggestionsWaitUntil, ContinuousClock.now < suggestionsWaitUntil {
+            suggestion = next
+            suggestion?.isDrawn = false
+            deferred = nil
+            return
+        }
         var appearance = overlay.appearance
         appearance.opacity = preferences.overlayOpacity
         overlay.appearance = appearance
@@ -1361,6 +1414,7 @@ final class CompletionCoordinator {
     /// starts on the text the accept produces before the field reports it, and the field is read once the
     /// insertion is posted, for apps that report it late or not at all.
     private func accepted(predicting predicted: FieldSnapshot) {
+        showSuggestionsAtOnce()
         lastTyping = .now
         scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
         guard suggestion == nil || !power.prefersEconomy else { return }
@@ -1444,6 +1498,7 @@ final class CompletionCoordinator {
 
     private func passTab() {
         guard let pid = field?.app.pid else { return }
+        holdSuggestionsForPause()
         hideSuggestion()
         TextInserter.post(.tab, to: pid)
     }
@@ -1654,6 +1709,7 @@ final class CompletionCoordinator {
         recordAcceptance(of: fixes.map(\.correction).joined(separator: " "), kind: .typo, bundleID: snapshot.app.bundleID)
         armUndo(.typed(edit, ignoring: words), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
+        showSuggestionsAtOnce()
         lastTyping = .now
         scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
     }
@@ -1926,6 +1982,7 @@ final class CompletionCoordinator {
 
     private func forceComplete() {
         guard isOnEverywhere else { return }
+        showSuggestionsAtOnce()
         Task { [weak self, tracker] in
             guard let snapshot = await tracker.snapshot() else { return }
             self?.startOnDemand(for: snapshot, mode: .inline)
@@ -1934,6 +1991,7 @@ final class CompletionCoordinator {
 
     private func requestDraft() {
         guard preferences.draftEnabled, isOnEverywhere else { return }
+        showSuggestionsAtOnce()
         Task { [weak self, tracker] in
             guard let snapshot = await tracker.snapshot() else { return }
             self?.startOnDemand(for: snapshot, mode: .draft)

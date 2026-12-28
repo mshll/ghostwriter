@@ -53,6 +53,18 @@ struct SuggestionsPane: View {
                     }
                     .frame(width: 200)
                 }
+                SettingRow(SuggestionsSetting.pause) {
+                    HStack {
+                        Text(preferences.suggestionPause == 0
+                             ? "Off" : "\(preferences.suggestionPause.formatted(.number.precision(.fractionLength(1)))) s")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Slider(value: $preferences.suggestionPause, in: Preferences.suggestionPauseRange, step: 0.1) {
+                            Text("Pause before suggestions show")
+                        }
+                        .frame(width: 200)
+                    }
+                }
                 SuggestionPreview(opacity: preferences.overlayOpacity)
                 SettingRow(SuggestionsSetting.keyHint, isOn: $preferences.showsAcceptKeyHint)
             } header: {
@@ -130,7 +142,7 @@ extension CompletionLength {
 
 enum SuggestionsSetting: SettingKey {
     case showSuggestions, length, insideText, drafts, punctuation, space, escape
-    case emoji, opacity, keyHint, onDemand, shorterOnBattery, smallerModel, tryIt
+    case emoji, opacity, pause, keyHint, onDemand, shorterOnBattery, smallerModel, tryIt
 
     var text: SettingText {
         switch self {
@@ -142,6 +154,7 @@ enum SuggestionsSetting: SettingKey {
         case .space: SettingText("Take the space after the next word", keywords: ["accept"])
         case .escape: SettingText("When you press Escape", keywords: ["esc", "dismiss", "pause", "hide"])
         case .emoji: SettingText("Suggest emoji", subtitle: "Type a colon and a word, for example :smile, to pick an emoji.", keywords: ["colon", "smile"])
+        case .pause: SettingText("Pause before suggestions show", subtitle: "Seconds after your last key. Off shows them while you type.", keywords: ["delay", "wait", "pause", "realtime"])
         case .opacity: SettingText("Suggestion opacity", keywords: ["transparency", "ghost", "grey", "gray", "appearance"])
         case .keyHint: SettingText("Show the accept key after a suggestion", keywords: ["tab", "hint", "keycap", "hide"])
         case .onDemand: SettingText("Only suggest when asked", subtitle: "Suggestions appear only when you press the Suggest Now shortcut.", keywords: ["battery", "power", "on demand"])

@@ -77,8 +77,10 @@ struct ActiveSuggestion: Equatable {
         guard newer.anchor == anchor, newer.kind == kind else { return newer }
         guard newer.composingTarget == composingTarget else { return isDrawn ? self : newer }
         let candidates = ShownSuggestion.merge(shown: self.candidates, drawn: isDrawn, update: newer.candidates)
+        let continues = candidates.first?.text.hasPrefix(self.candidates.first?.text ?? "") ?? false
         return ActiveSuggestion(
-            fieldID: fieldID, anchor: anchor, candidates: candidates, kind: kind, isDrawn: isDrawn, isRest: isRest, composing: composing
+            fieldID: fieldID, anchor: anchor, candidates: candidates, kind: kind, isDrawn: isDrawn, isRest: isRest && continues,
+            composing: composing
         )
     }
 }
