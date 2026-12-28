@@ -17,6 +17,8 @@ final class CompletionCoordinator {
     nonisolated private static let log = Logger.gw("Coordinator")
     nonisolated private static let signposter = OSSignposter(logger: log)
     private static let typingWindow: Duration = .milliseconds(1500)
+    /// Orca moved its reported cursor up to 175 ms after a keystroke.
+    private static let caretLag: Duration = .milliseconds(300)
     private static let longestSwapDelay: Duration = .seconds(10)
     private static let deletePause: Duration = .milliseconds(400)
     private static let autoSelectionDelay: Duration = .milliseconds(350)
@@ -84,6 +86,9 @@ final class CompletionCoordinator {
     private var keyCommitPending = false
     private var editedSinceRead = false
     private var terminalSpaces: (visible: String, spaces: String)?
+    private var terminalCaret = TerminalCaret()
+    private var caretMoved: ContinuousClock.Instant?
+    private var refreshAwaitsInsertion = false
     private var deleteSettle: Task<Void, Never>?
     private var charactersSinceExamples = 0
     private var acceptWatchdog: Task<Void, Never>?
@@ -225,6 +230,7 @@ final class CompletionCoordinator {
             tracker.start()
         } else {
             refresh?.cancel()
+            refreshAwaitsInsertion = false
             leaveField()
             tracker.stop()
             recentWindows.reset()
@@ -331,6 +337,7 @@ final class CompletionCoordinator {
     private func focusMoved(to snapshot: FieldSnapshot) {
         leaveField()
         recentWindows.entered(snapshot.app)
+        let snapshot = withTerminalCaret(snapshot)
         field = snapshot
         appState.lastFieldApp = snapshot.app
         recorder.begin(snapshot)
@@ -339,6 +346,7 @@ final class CompletionCoordinator {
             overlay.prepareBackground(for: snapshot)
         }
         prewarmProofreading(for: snapshot)
+        rereadLaggingTerminal(snapshot)
     }
 
     private func leaveField() {
@@ -359,11 +367,12 @@ final class CompletionCoordinator {
         forgetTyped()
         editedSinceRead = false
         terminalSpaces = nil
+        terminalCaret.forget()
         caretMove = nil
     }
 
     private func textChanged(_ read: FieldSnapshot) {
-        let snapshot = read.kind == .terminal ? withTypedSpaces(read) : read
+        let snapshot = read.kind == .terminal ? withTerminalCaret(withTypedSpaces(read)) : read
         guard snapshot != field else {
             if keyCommitPending, isTyping {
                 keyCommitPending = false
@@ -400,6 +409,7 @@ final class CompletionCoordinator {
             cancelGeneration()
             return
         }
+        defer { rereadLaggingTerminal(snapshot) }
         if selectionChanged {
             selectionMoved(in: snapshot)
         }
@@ -421,10 +431,7 @@ final class CompletionCoordinator {
         if let current = suggestion {
             if snapshot.selectedText.isEmpty, !endsTypingThrough(snapshot),
                var next = current.advanced(to: snapshot.textBefore + typedSinceRead) {
-                guard !lagging else {
-                    rereadLaggingTerminal(snapshot)
-                    return
-                }
+                guard !lagging else { return }
                 if let later = deferred?.advanced(to: snapshot.textBefore),
                    ShownSuggestion.normalized(later.text).hasPrefix(ShownSuggestion.normalized(next.text)) {
                     next = later
@@ -440,10 +447,7 @@ final class CompletionCoordinator {
             }
             hideSuggestion()
         }
-        guard !lagging else {
-            rereadLaggingTerminal(snapshot)
-            return
-        }
+        guard !lagging else { return }
         guard isTyping else {
             // A read that only moves the caret rect, style or title keeps the request for this text, such as one
             // asked for on demand.
@@ -469,10 +473,22 @@ final class CompletionCoordinator {
     private func withTypedSpaces(_ read: FieldSnapshot) -> FieldSnapshot {
         var snapshot = read
         snapshot.textBefore += typedSpaces(after: read)
-        if let width = read.cellWidth {
+        if let width = read.cellWidth, !read.caretLagsText {
             snapshot.caretRect.origin.x += CGFloat(snapshot.textBefore.count - read.textBefore.count) * width
         }
         return snapshot
+    }
+
+    private func withTerminalCaret(_ read: FieldSnapshot) -> FieldSnapshot {
+        guard read.caretLagsText else { return read }
+        var snapshot = read
+        snapshot.caretRect = terminalCaret.place(read, isSettled: !caretMayLag)
+        return snapshot
+    }
+
+    private var caretMayLag: Bool {
+        guard let caretMoved else { return false }
+        return ContinuousClock.now - caretMoved < Self.caretLag
     }
 
     private func typedSpaces(after read: FieldSnapshot) -> String {
@@ -503,9 +519,12 @@ final class CompletionCoordinator {
         return spaces
     }
 
-    /// Terminals report no text changes, and their text follows a keystroke a few frames late.
+    /// Terminals report no text changes, and their text follows a keystroke a few frames late. A cursor reported
+    /// apart from the text can follow later still, and nothing in the read tells whether it has.
     private func rereadLaggingTerminal(_ snapshot: FieldSnapshot) {
-        guard snapshot.kind == .terminal, !typedSinceRead.isEmpty, isTyping else { return }
+        guard snapshot.kind == .terminal, !refreshAwaitsInsertion,
+              (snapshot.caretLagsText && caretMayLag) || (!typedSinceRead.isEmpty && isTyping)
+        else { return }
         scheduleRefresh(after: .milliseconds(30))
     }
 
@@ -547,6 +566,7 @@ final class CompletionCoordinator {
         guard !registeredKeys.contains(pressed), !isProofreadShortcut(pressed) else { return }
         pointerMovedLast = false
         caretMove = CaretMove(event.kind)
+        if event.kind != .other { caretMoved = .now }
         hideNotice()
         clearPendingUndo()
         if event.kind != .other {
@@ -622,6 +642,7 @@ final class CompletionCoordinator {
             if event.isPaste { recordTyped(0, in: tracker.keyboardFocusPID()) }
             typedTail = ""
             lastTyping = nil
+            terminalCaret.forget()
             hideAll()
             cancelGeneration()
             scheduleRefresh(after: .milliseconds(60))
@@ -708,6 +729,8 @@ final class CompletionCoordinator {
         if isClick {
             keyComposition.end()
             caretMove = .click
+            caretMoved = .now
+            terminalCaret.forget()
             typoCheck?.cancel()
         }
         clearPendingUndo()
@@ -724,6 +747,7 @@ final class CompletionCoordinator {
     private func scheduleRefresh(after delay: Duration = .milliseconds(15), afterInsertion: Bool = false) {
         guard isOnEverywhere else { return }
         refresh?.cancel()
+        refreshAwaitsInsertion = afterInsertion
         let pending = afterInsertion ? insertion : nil
         refresh = Task { [weak self, tracker] in
             await pending?.value
@@ -732,6 +756,9 @@ final class CompletionCoordinator {
             } catch {
                 return
             }
+            // A newer refresh owns the flag once it has cancelled this one.
+            guard !Task.isCancelled else { return }
+            self?.refreshAwaitsInsertion = false
             guard let snapshot = await tracker.snapshot(), !Task.isCancelled else { return }
             self?.handle(.changed(snapshot))
         }
@@ -1362,6 +1389,7 @@ final class CompletionCoordinator {
     /// insertion is posted, for apps that report it late or not at all.
     private func accepted(predicting predicted: FieldSnapshot) {
         lastTyping = .now
+        caretMoved = .now
         scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
         guard suggestion == nil || !power.prefersEconomy else { return }
         requestCompletion(for: predicted, trigger: .acceptance)
@@ -1655,6 +1683,7 @@ final class CompletionCoordinator {
         armUndo(.typed(edit, ignoring: words), in: snapshot)
         markChanged(TypoFix.correctedWords(fixes, in: snapshot.textBefore), filled: false, endingWith: edit.corrected, in: snapshot)
         lastTyping = .now
+        caretMoved = .now
         scheduleRefresh(after: .milliseconds(40), afterInsertion: true)
     }
 

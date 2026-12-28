@@ -23,6 +23,7 @@ struct TerminalPrompt {
     var fieldFrame: CGRect
     var transcript: String?
     var cellWidth: CGFloat?
+    var caretLagsText = false
     var textPath: ReadDiagnostics.TextPath
     var caretSource: ReadDiagnostics.CaretSource
 }
@@ -151,7 +152,8 @@ struct OrcaTerminalSource: TerminalScreenSource {
         let screenFrame = try element.element(kAXParentAttribute)?.element(kAXParentAttribute)
             .flatMap { screen throws(AXFailure) in FieldReader.frame(try screen.values([kAXPositionAttribute, kAXSizeAttribute])) }
         let caret = CGRect(x: cell.minX, y: cell.minY, width: 1, height: cell.height)
-        let left = (screenFrame?.minX).map { $0 + 2 * cell.width } ?? caret.minX
+        let cellWidth = Self.cellWidth(input: cell.size, screenWidth: screenFrame?.width, rows: terminal.screen)
+        let left = (screenFrame?.minX).map { $0 + 2 * (cellWidth ?? cell.width) } ?? caret.minX
         let right = max(screenFrame?.maxX ?? caret.maxX, caret.maxX)
         let screen = terminal.screen.joined(separator: "\n")
         let prompt = TerminalAgentPrompt.find(in: screen, cursor: nil)
@@ -164,8 +166,21 @@ struct OrcaTerminalSource: TerminalScreenSource {
             caret: caret,
             fieldFrame: CGRect(x: min(left, caret.minX), y: caret.minY, width: right - min(left, caret.minX), height: caret.height),
             transcript: prompt?.transcript ?? screen,
+            cellWidth: cellWidth,
+            caretLagsText: true,
             textPath: .none,
             caretSource: .none
         ))
+    }
+
+    /// The hidden input is one cell wide, rounded up, but grows with the text an input method composes in it. Agents draw
+    /// rules across the whole screen, and those give the exact width. Nil when neither is as narrow as a cell.
+    static func cellWidth(input: CGSize, screenWidth: CGFloat?, rows: [String]) -> CGFloat? {
+        var width = input.width
+        if let screenWidth, let columns = rows.filter(TerminalAgentPrompt.isRule).map(TerminalAgentPrompt.columns).max() {
+            let exact = screenWidth / CGFloat(columns)
+            if exact < width + 1 { width = exact }
+        }
+        return width <= input.height * 0.75 ? width : nil
     }
 }
